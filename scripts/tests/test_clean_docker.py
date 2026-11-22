@@ -25,6 +25,14 @@ class CleanDockerTests(unittest.TestCase):
         self.builder = {"Name": "local", "Driver": "docker", "Nodes": [
             {"Name": "local", "Endpoint": "local", "Status": "running"}]}
         self.ids = ["sha256:" + "a" * 64, "sha256:" + "b" * 64]
+        self.unused_ids = [*self.ids, "sha256:" + "c" * 64]
+        self.containers = ["d" * 64]
+        self.used_ids = [self.ids[1]]
+        self.tags = [["example:latest"], ["example:other"], ["local:keep"]]
+        self.stopped_rows = [{
+            "ID": "e" * 64, "Name": "/old-web", "Status": "exited", "Running": False,
+            "Created": "2025-11-01T00:00:00Z", "SizeRw": 2048,
+        }]
         self.object_count = "1"
         self.records = [{"Reclaimable": True, "Shared": False, "Type": "regular"},
                         {"Reclaimable": False, "Shared": False, "Type": "regular"}]
@@ -51,9 +59,21 @@ class CleanDockerTests(unittest.TestCase):
         elif args[:1] == ["buildx"] and "du" in args:
             text = "\n".join(json.dumps(row) for row in self.records)
         elif args[:2] == ["image", "ls"]:
-            text = "\n".join(self.ids)
+            text = "\n".join(self.unused_ids if "--all" in args else self.ids)
+        elif args[:2] == ["container", "ls"]:
+            text = "\n".join(row["ID"] for row in self.stopped_rows) if "--filter" in args else "\n".join(self.containers)
+        elif args[:2] == ["container", "inspect"]:
+            if "{{json .Image}}" in args:
+                text = "\n".join(json.dumps(image) for image in self.used_ids)
+            else:
+                rows = {row["ID"]: row for row in self.stopped_rows}
+                text = "\n".join(json.dumps(rows[container]) for container in args[5:])
+        elif args[:2] == ["container", "rm"]:
+            text = "\n".join(args[2:])
         elif args[:2] == ["image", "inspect"]:
-            text = "\n".join(json.dumps(stamp) for stamp in self.stamps)
+            tags = dict(zip(self.unused_ids, self.tags))
+            rows = [tags[image] for image in args[4:]] if args[3] == "{{json .RepoTags}}" else self.stamps
+            text = "\n".join(json.dumps(row) for row in rows)
         elif "prune" in args:
             text = "Total reclaimed space: 123MB"
         else:
@@ -69,17 +89,288 @@ class CleanDockerTests(unittest.TestCase):
     def prunes(self):
         return [command for command in self.calls if "prune" in command]
 
-    def test_inspect_reports_storage_and_guidance_without_discovering_cleanup_candidates(self):
+    def removals(self):
+        return [command for command in self.calls if "rm" in command]
+
+    def test_stopped_container_preview_and_exact_id_removal_are_explicit(self):
+        code, text = self.run_command("--only", "stopped-containers", "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("old-web", text)
+        self.assertIn("2.0 KiB writable", text)
+        self.assertIn("created 61d 0h ago", text)
+        self.assertIn("writable data will be lost", text)
+        self.assertFalse(any("buildx" in call or "image" in call for call in self.calls))
+        self.confirm.assert_not_called()
+        self.assertEqual(self.removals(), [])
+        self.assertEqual(self.prunes(), [])
+
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 0, text)
+        self.assertIn("writable data will be lost", self.confirm.call_args.args[0])
+        self.assertEqual(self.removals(), [
+            ["docker", "--context", "local", "container", "rm", "e" * 64],
+        ])
+        self.assertEqual(self.prunes(), [])
+
+    def test_stopped_containers_filter_creation_age_and_keep_active_states(self):
+        old = self.stopped_rows[0]
+        self.stopped_rows.extend([
+            {**old, "ID": "f" * 64, "Name": "/recent", "Created": "2025-12-31T00:00:00Z"},
+            {**old, "ID": "a" * 64, "Name": "/running", "Status": "running", "Running": True},
+            {**old, "ID": "b" * 64, "Name": "/paused", "Status": "paused", "Running": True},
+            {**old, "ID": "c" * 64, "Name": "/never-started", "Status": "created"},
+            {**old, "ID": "d" * 64, "Name": "/restarting", "Status": "restarting", "Running": True},
+            {**old, "ID": "1" * 64, "Name": "/dead", "Status": "dead"},
+        ])
+        args = ("--only", "stopped-containers", "--older-than", "30d")
+        code, text = self.run_command(*args, "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("old-web", text)
+        self.assertIn("never-started", text)
+        self.assertIn("dead", text)
+        for absent in ("/recent", "/running", "/paused", "/restarting"):
+            self.assertNotIn(absent.lstrip("/") + " │", text)
+        self.assertEqual(self.removals(), [])
+        code, text = self.run_command(*args)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.removals(), [
+            ["docker", "--context", "local", "container", "rm", "e" * 64, "c" * 64, "1" * 64],
+        ])
+
+    def test_stopped_containers_cancellation_and_empty_plan_never_remove(self):
+        self.confirm.return_value = False
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Cancelled; nothing cleaned.", text)
+        self.assertEqual(self.removals(), [])
+        self.stopped_rows = []
+        self.confirm.reset_mock()
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing eligible to clean.", text)
+        self.confirm.assert_not_called()
+        self.assertEqual(self.removals(), [])
+
+    def test_stopped_containers_recheck_active_states_after_confirmation(self):
+        for state in ("running", "paused", "restarting"):
+            with self.subTest(state=state):
+                def confirm(prompt):
+                    self.stopped_rows[0].update(Status=state, Running=True)
+                    return True
+
+                self.stopped_rows[0].update(Status="exited", Running=False)
+                self.confirm.side_effect = confirm
+                code, text = self.run_command("--only", "stopped-containers")
+                self.assertEqual(code, 0, text)
+                self.assertIn("Kept 1 container no longer eligible.", text)
+                self.assertNotIn("Cleaned", text)
+                self.assertEqual(self.removals(), [])
+
+    def test_stopped_containers_do_not_expand_plan_after_confirmation(self):
+        def confirm(prompt):
+            self.stopped_rows.append({**self.stopped_rows[0], "ID": "f" * 64, "Name": "/newly-stopped"})
+            return True
+
+        self.confirm.side_effect = confirm
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.removals(), [
+            ["docker", "--context", "local", "container", "rm", "e" * 64],
+        ])
+
+    def test_stopped_containers_recheck_context_before_removal(self):
+        def confirm(prompt):
+            self.endpoint["docker"]["Host"] = "tcp://different:2375"
+            return True
+
+        self.confirm.side_effect = confirm
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 1, text)
+        self.assertIn("endpoint changed", text)
+        self.assertEqual(self.removals(), [])
+
+    def test_stopped_container_invalid_metadata_blocks_cleanup(self):
+        for changes in ({"ID": "a" * 64}, {"Running": "false"}, {"SizeRw": False},
+                        {"Created": "bad"}, {"Status": "unknown"}, {"SizeRw": -2}):
+            with self.subTest(changes=changes):
+                def native(command, **kwargs):
+                    if "--size" in command:
+                        self.calls.append(command)
+                        row = {**self.stopped_rows[0], **changes}
+                        return subprocess.CompletedProcess(command, 0, json.dumps(row), "")
+                    return self.native(command, **kwargs)
+
+                DOCKER.subprocess.run.side_effect = native
+                code, text = self.run_command("--only", "stopped-containers")
+                self.assertEqual(code, 1, text)
+                self.assertNotIn("Cleaned", text)
+                self.confirm.assert_not_called()
+                self.assertEqual(self.removals(), [])
+
+    def test_stopped_container_unavailable_size_is_shown_as_unknown(self):
+        for size in (None, -1):
+            with self.subTest(size=size):
+                self.stopped_rows[0]["SizeRw"] = size
+                code, text = self.run_command("--only", "stopped-containers", "--dry-run")
+                self.assertEqual(code, 0, text)
+                self.assertIn("Unknown writable", text)
+                self.assertNotIn("0 B writable", text)
+        self.assertEqual(self.removals(), [])
+
+    def test_stopped_container_removal_failure_is_not_reported_as_success(self):
+        def native(command, **kwargs):
+            if "rm" in command:
+                self.calls.append(command)
+                return subprocess.CompletedProcess(command, 1, "", "container is running")
+            return self.native(command, **kwargs)
+
+        DOCKER.subprocess.run.side_effect = native
+        code, text = self.run_command("--only", "stopped-containers")
+        self.assertEqual(code, 1, text)
+        self.assertIn("container is running", text)
+        self.assertNotIn("Cleaned", text)
+        self.assertEqual(self.removals(), [
+            ["docker", "--context", "local", "container", "rm", "e" * 64],
+        ])
+
+    def test_zero_candidate_counts_are_not_described_as_upper_bounds(self):
+        self.ids = self.unused_ids = self.records = []
+        self.stopped_rows = []
+        for args in (("--inspect",), ("--dry-run", "--older-than", "30d"),
+                     ("--only", "unused-images", "--dry-run"),
+                     ("--only", "stopped-containers", "--dry-run")):
+            with self.subTest(args=args):
+                code, text = self.run_command(*args)
+                self.assertEqual(code, 0, text)
+                self.assertNotIn("up to 0", text)
+                self.assertIn("0 candidates", text)
+        self.confirm.assert_not_called()
+        self.assertEqual(self.prunes(), [])
+
+    def test_unused_images_requires_explicit_selection_and_preserves_container_references(self):
+        code, text = self.run_command("--only", "unused-images", "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 candidates", text)
+        self.assertNotIn("up to", text)
+        self.assertIn("example:latest", text)
+        self.assertIn("local:keep", text)
+        self.assertNotIn("example:other", text)
+        self.assertIn("Tagged images may be removed", text)
+        self.assertIn("pulling or rebuilding", text)
+        self.assertTrue(any("container" in call and "--all" in call for call in self.calls))
+        inspected = next(call for call in self.calls if "{{json .RepoTags}}" in call)
+        self.assertNotIn(self.used_ids[0], inspected)
+        self.assertFalse(any("buildx" in call for call in self.calls))
+        self.confirm.assert_not_called()
+        self.assertEqual(self.prunes(), [])
+
+        code, text = self.run_command("--only", "unused-images")
+        self.assertEqual(code, 0, text)
+        self.assertIn("including tagged images", self.confirm.call_args.args[0])
+        self.assertEqual(self.prunes(), [
+            ["docker", "--context", "local", "image", "prune", "--force", "--all"],
+        ])
+
+    def test_unused_images_remain_opt_in_for_default_preview(self):
+        code, text = self.run_command("--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Dangling images", text)
+        self.assertNotIn("Unused images", text)
+        self.assertNotIn("Stopped containers", text)
+        self.assertFalse(any("--all" in call for call in self.calls))
+        self.confirm.assert_not_called()
+        self.assertEqual(self.prunes(), [])
+
+    def test_unused_images_apply_creation_age_without_selecting_container_images(self):
+        code, text = self.run_command("--only", "unused-images", "--older-than", "30d", "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("up to 1 candidate", text)
+        self.assertIn("example:latest", text)
+        self.assertNotIn("example:other", text)
+        stamps = next(call for call in self.calls if "{{json .Created}}" in call)
+        self.assertEqual(stamps[-2:], [self.ids[0], self.unused_ids[2]])
+        self.assertEqual(self.prunes(), [])
+        code, text = self.run_command("--only", "unused-images", "--older-than", "30d")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.prunes(), [
+            ["docker", "--context", "local", "image", "prune", "--force", "--all",
+             "--filter", "until=1764633600"],
+        ])
+
+    def test_unused_images_cancellation_or_all_images_in_use_never_prune(self):
+        self.confirm.return_value = False
+        code, text = self.run_command("--only", "unused-images")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Cancelled; nothing cleaned.", text)
+        self.assertEqual(self.prunes(), [])
+        self.confirm.reset_mock()
+        self.containers = ["d" * 64, "e" * 64, "f" * 64]
+        self.used_ids = self.unused_ids
+        code, text = self.run_command("--only", "unused-images")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing eligible to clean.", text)
+        self.confirm.assert_not_called()
+        self.assertEqual(self.prunes(), [])
+
+    def test_unused_images_inventory_failures_block_cleanup(self):
+        for failure in ("images", "containers", "references", "tags"):
+            with self.subTest(failure=failure):
+                self.calls.clear()
+                self.confirm.reset_mock()
+
+                def native(command, **kwargs):
+                    if failure == "images" and "image" in command and "ls" in command:
+                        self.calls.append(command)
+                        return subprocess.CompletedProcess(command, 0, "not-an-image-id", "")
+                    if failure == "containers" and "container" in command and "ls" in command:
+                        self.calls.append(command)
+                        return subprocess.CompletedProcess(command, 1, "", "daemon unavailable")
+                    if failure == "references" and "{{json .Image}}" in command:
+                        self.calls.append(command)
+                        return subprocess.CompletedProcess(command, 0, "", "")
+                    if failure == "tags" and "{{json .RepoTags}}" in command:
+                        self.calls.append(command)
+                        return subprocess.CompletedProcess(command, 0, "{}", "")
+                    return self.native(command, **kwargs)
+
+                DOCKER.subprocess.run.side_effect = native
+                args = ["--only", "unused-images", *(["--dry-run"] if failure == "tags" else [])]
+                code, text = self.run_command(*args)
+                self.assertEqual(code, 1, text)
+                self.assertNotIn("Cleaned", text)
+                self.confirm.assert_not_called()
+                self.assertEqual(self.prunes(), [])
+
+    def test_unused_images_recheck_context_after_confirmation(self):
+        def confirm(prompt):
+            self.endpoint["docker"]["Host"] = "tcp://different:2375"
+            return True
+
+        self.confirm.side_effect = confirm
+        code, text = self.run_command("--only", "unused-images")
+        self.assertEqual(code, 1, text)
+        self.assertIn("endpoint changed", text)
+        self.assertEqual(self.prunes(), [])
+
+    def test_inspect_separates_docker_totals_from_command_candidates_without_cleaning(self):
+        self.ids = []
         code, text = self.run_command("--inspect")
         self.assertEqual(code, 0, text)
         self.assertNotIn("Dry run", text)
         self.assertIn("Docker context: local", text)
         self.assertIn("Builder: local", text)
         self.assertIn("Local Volumes", text)
-        for category, scope in (("Images", "Dangling only"), ("Containers", "Report only"),
-                                ("Local Volumes", "Report only"), ("Build Cache", "Unused build cache")):
-            self.assertIn(f"\n\n  ▸ {category}\n    1GB total | 500MB reclaimable\n"
-                          f"    Cleanup scope: {scope}\n", text)
+        for category in ("Images", "Containers", "Local Volumes", "Build Cache"):
+            self.assertIn(f"\n\n  ▸ {category}\n"
+                          "    1GB total | potentially reclaimable by Docker: 500MB\n", text)
+        self.assertIn("dangling-images: 0 candidates", text)
+        self.assertIn("unused-images: 2 candidates (includes dangling)", text)
+        self.assertIn("clean-docker --context local --only unused-images --dry-run", text)
+        self.assertIn("build-cache (builder local): 1 unused private record", text)
+        self.assertIn("stopped-containers: 1 candidate", text)
+        self.assertIn("clean-docker --context local --only stopped-containers --dry-run", text)
+        self.assertIn("Manual removal only; see Inspect further", text)
+        self.assertNotIn("This command: report only", text)
         self.assertIn("docker --context local system df --verbose", text)
         self.assertIn("docker --context local container ls --all --size", text)
         self.assertIn("docker --context local volume ls", text)
@@ -93,20 +384,33 @@ class CleanDockerTests(unittest.TestCase):
         self.assertRegex(text, r"\n\n  ▸ Volumes\n    docker --context local volume ls")
         self.assertIn("Remove one (no prompt, no --force):", text)
         self.assertIn("Remove one (no prompt):", text)
-        self.assertIn("Freed space may remain inside Docker's virtual disk.", text)
         self.assertNotIn("Cleanup plan", text)
         self.assertNotIn("Cleanup results", text)
-        self.assertFalse(any("du" in call or "image" in call for call in self.calls))
         self.confirm.assert_not_called()
         self.assertEqual(self.prunes(), [])
+
+    def test_inspect_keeps_actionable_commands_without_unmeasured_storage_sections(self):
+        code, text = self.run_command("--inspect")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Free space inside the VM", text)
+        self.assertNotIn("Candidate counts are upper bounds", text)
+        self.assertIn("docker --context local image ls", text)
+        self.assertNotIn("Storage accounting", text)
+        self.assertNotIn("Retained Docker data", text)
+        self.assertNotIn("VM disk allocation", text)
+        self.assertNotIn("For Colima only", text)
+        self.assertNotIn("files large", text)
+        self.assertTrue(all(call[0] == "docker" for call in self.calls), self.calls)
+        self.assertFalse(any("prune" in call or "rm" in call or "run" in call for call in self.calls))
+        self.confirm.assert_not_called()
 
     def test_dry_run_shows_only_plan_and_relevant_age_warnings(self):
         code, text = self.run_command("--dry-run", "--older-than", "30d")
         self.assertEqual(code, 0, text)
         self.assertTrue(text.startswith("Dry run"))
         self.assertIn("Cleanup plan", text)
-        self.assertIn("up to 1 unused private records before age filtering", text)
-        self.assertRegex(text, r"\n\n  ▸ Dangling images\n    up to 1 candidates")
+        self.assertIn("up to 1 unused private record before age filtering", text)
+        self.assertRegex(text, r"\n\n  ▸ Dangling images\n    up to 1 candidate")
         self.assertIn("local image-record creation", text)
         self.assertNotIn("Docker storage", text)
         self.assertNotIn("Inspect further", text)
@@ -188,7 +492,7 @@ class CleanDockerTests(unittest.TestCase):
                 code, text = self.run_command("--only", "dangling-images", "--older-than", "30d",
                                               "--dry-run")
                 self.assertEqual(code, 0, text)
-                self.assertIn("up to 1 candidates", text)
+                self.assertIn("up to 1 candidate", text)
 
     def test_explicit_context_and_builder_override_environment_and_default_selection(self):
         self.builder["Name"] = "remote-builder"
@@ -214,6 +518,8 @@ class CleanDockerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("docker --context 'context with space' system df --verbose", text)
         self.assertIn("buildx --builder 'builder with space' du", text)
+        self.assertIn("Preview: clean-docker --context 'context with space' --only unused-images --dry-run", text)
+        self.assertIn("--builder 'builder with space' --only build-cache --dry-run", text)
 
     def test_empty_categories_do_not_show_removal_guidance(self):
         self.object_count = "0"
@@ -351,6 +657,8 @@ class CleanDockerTests(unittest.TestCase):
                                (["--inspect", "--dry-run"], 2),
                                (["--inspect", "--only", "build-cache"], 2),
                                (["--inspect", "--older-than", "7d"], 2),
+                               (["--only", "unused-images,dangling-images"], 2),
+                               (["--only", "stopped-containers", "--builder", "other"], 2),
                                (["--only", "dangling-images", "--builder", "other"], 2)):
             with self.subTest(args=args), contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):

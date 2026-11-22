@@ -527,7 +527,7 @@ zpty -d z
         self.assertEqual(self.complete(["clean-docker"], " --")["clean-docker"],
                          {"--only", "--older-than", "--context", "--builder", "--inspect", "--dry-run", "--help"})
         self.assertEqual(self.complete(["clean-docker"], " --only ")["clean-docker"],
-                         {"build-cache", "dangling-images"})
+                         {"build-cache", "dangling-images", "unused-images", "stopped-containers"})
 
     def test_duration_values_offer_examples_and_units_for_typed_numbers(self):
         cases = (("prune-branches", " --stale-after "),

@@ -337,12 +337,17 @@ for age filters, exclusions, ZIP options and space measurements.
 ## Clean Docker storage
 
 `clean-docker` inspects storage or cleans explicitly selected build cache and
-untagged dangling images after confirmation. Containers, volumes and tagged
-images are kept.
+images after confirmation. `dangling-images` keeps tagged images;
+`unused-images` also removes tagged images not referenced by any running or
+stopped container. Opt-in `stopped-containers` removes stopped containers and
+their writable data, with names, sizes and creation ages in its preview.
+Volumes are always kept.
 
 ```sh
 clean-docker --inspect
 clean-docker --only build-cache --older-than 30d --dry-run
+clean-docker --only unused-images --dry-run
+clean-docker --only stopped-containers --older-than 30d --dry-run
 ```
 
 See [Docker cleanup](docs/cleanup.md#clean-docker-storage) for context and

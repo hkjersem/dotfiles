@@ -114,10 +114,14 @@ COMMANDS = (
     Command("clean-caches", "cleanup", "Preview global developer caches and select cleaners",
             "Deletes selected caches after confirmation. Expensive cleaners require --deep.",
             ("clean-caches --dry-run", "clean-caches --only npm,pnpm"), True),
-    Command("clean-docker", "cleanup", "Inspect Docker storage and prune build cache or dangling images",
-            "Deletes only selected categories after confirmation. Never deletes containers or volumes.",
+    Command("clean-docker", "cleanup", "Inspect Docker storage and clean selected cache, images or stopped containers",
+            "Deletes only selected categories after confirmation. Volumes are always retained. "
+            "unused-images also removes unused tagged images; later runs may need pulling or rebuilding. "
+            "stopped-containers deletes writable container data.",
             ("clean-docker --inspect", "clean-docker --dry-run",
-             "clean-docker --only build-cache --older-than 30d"), True),
+             "clean-docker --only build-cache --older-than 30d",
+             "clean-docker --only unused-images --dry-run",
+             "clean-docker --only stopped-containers --older-than 30d --dry-run"), True),
     Command("wipe-clean", "cleanup", "Remove build artifacts and dependency folders",
             "Deletes after confirmation. Preview the paths first; --older-than limits by age.",
             ("wipe-clean --dry-run", "wipe-clean --older-than 30d"), True),

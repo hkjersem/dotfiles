@@ -266,13 +266,13 @@ _dotfiles_clean_caches() {
 compdef _dotfiles_clean_caches clean-caches
 
 _dotfiles_docker_cleaners() {
-  _values -s , 'cleaner' build-cache dangling-images
+  _values -s , 'cleaner' build-cache dangling-images unused-images stopped-containers
 }
 _dotfiles_clean_docker() {
   _arguments \
     '(-h --help)'{-h,--help}'[Show help]' \
     '(--inspect)--only[Select comma-separated cleaners]:cleaners:_dotfiles_docker_cleaners' \
-    '(--inspect)--older-than[Retain recently used cache or recently created images]:age:_dotfiles_age' \
+    '(--inspect)--older-than[Retain recently used cache or recently created images and containers]:age:_dotfiles_age' \
     '--context[Docker context]:context:' \
     '--builder[Buildx builder; defaults to context name]:builder:' \
     '(-n --dry-run --only --older-than)--inspect[Show storage and inspection guidance]' \
