@@ -214,7 +214,7 @@ _dotfiles_files() {
   elif (( CURRENT > 2 )); then
     local -a options=(
       '(-h --help)'{-h,--help}'[Show help]'
-      '(-v --verbose)'{-v,--verbose}'[Show warning paths; leftovers also includes tool-managed matches]'
+      '(-v --verbose)'{-v,--verbose}'[Show warning paths; large adds APFS detail, leftovers include tool-managed matches]'
       '--local-only[Exclude cloud-only files and folders]'
       '(-r --recursive)'{-r,--recursive}'[Inspect nested entries; sizes also lists nested folders]'
       '--clean[Exclude generated artifacts]'
@@ -223,7 +223,10 @@ _dotfiles_files() {
     )
     [[ $words[2] != count ]] && options+=('--limit[Maximum rows or groups; 0 shows all]:limit:')
     case $words[2] in
-      large) options+=('--min[Minimum file size]:size:') ;;
+      large) options+=(
+        '--min[Minimum size in the selected mode]:size:'
+        '--logical[Sort and show logical file lengths instead of allocated bytes]'
+      ) ;;
       changed) options+=('--since[Modified within this age]:age:_dotfiles_age') ;;
       leftovers) options+=('--older-than[No modification within this age, including descendants]:age:_dotfiles_age') ;;
       sizes) options+=(

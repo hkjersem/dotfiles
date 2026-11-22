@@ -302,7 +302,7 @@ and repeatable `--exclude GLOB`. Listings default to 20 rows; `--limit 0` shows 
 | Command | What it does |
 |---|---|
 | `files count -r` | Count files, folders and symlinks |
-| `files large -r --min 100M` | Largest files first |
+| `files large -r --min 100M` | Largest by allocated bytes; add `--logical` for full file lengths |
 | `files changed -r --since 7d` | Recently modified files |
 | `files sizes` | Allocated bytes per child folder, including subfolders |
 | `files empty -r` | Zero-byte files and genuinely empty folders |

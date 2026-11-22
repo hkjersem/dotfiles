@@ -486,6 +486,7 @@ zpty -d z
         flags = self.complete(["files"], " large --")["files"]
         self.assertIn("--recursive", flags)
         self.assertIn("--min", flags)
+        self.assertIn("--logical", flags)
         self.assertIn("--clean", flags)
         self.assertIn("--clean-git", flags)
         self.assertIn("--help", flags)

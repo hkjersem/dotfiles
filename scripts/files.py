@@ -31,7 +31,7 @@ from lib.file_sizes import directory_entries  # noqa: E402
 
 COMMANDS = {
     "count": "Count files, folders, symlinks and other entries",
-    "large": "List files by size, largest first",
+    "large": "List files by size, allocated bytes by default, largest first",
     "changed": "List files by modification time, newest first",
     "sizes": "Show allocated file bytes per child folder, including its subfolders",
     "empty": "Find zero-byte files and truly empty folders",
@@ -81,15 +81,15 @@ def parser():
                     "Never follows symlinks. Leftovers excludes .git and hides tool-managed matches.",
         epilog=command_help.help_epilog("files", "Options (after the command; see files <command> --help):\n"
                "  -r, --recursive  Descend into subfolders\n"
-               "  -v, --verbose  Show warning paths and tool-managed leftover matches\n"
+               "  -v, --verbose  Show warning paths; add APFS detail for large and matches for leftovers\n"
                "  --local-only  Exclude cloud-only files and folders\n"
                "  --clean  Exclude wipe-clean's shared generated-artifact targets\n"
                "  --clean-git  Exclude generated artifacts and .git entries at every depth\n"
                "  --exclude GLOB  Skip a name or relative-path glob; repeatable\n"
                "  --limit N  Show at most N rows/groups (default 20; 0 means all)\n"
-               "  --min SIZE  Minimum file size for large (bytes, K, M, G, T; base 1024)\n"
+               "  --min SIZE  Minimum size for large in the selected size mode (bytes, K, M, G, T; base 1024)\n"
                "  --direct  Count direct files only for sizes (default includes all subfolders)\n"
-               "  --logical  Count logical file bytes instead of allocated bytes for sizes\n"
+               "  --logical  Use logical file lengths instead of allocated bytes for large and sizes\n"
                "  --cached  Reuse the last sizes snapshot (expires after 24 hours); never rescan\n"
                "  --include-configured  Also query installed tools for global cache paths (caches only)\n"
                "  --since AGE  Modification age for changed (m, h, d, w)\n"
@@ -100,6 +100,7 @@ def parser():
         command = commands.add_parser(name, help=description, description=description, allow_abbrev=False)
         command.add_argument("-v", "--verbose", action="store_true",
                              help="show warning paths" +
+                             (" and the APFS allocation caveat" if name == "large" else "") +
                              (" and tool-managed matches" if name == "leftovers" else ""))
         if name == "caches":
             command.add_argument("--include-configured", dest="configured", action="store_true",
@@ -123,7 +124,9 @@ def parser():
                                  help="maximum rows/groups (default: 20; 0 shows all)")
         if name == "large":
             command.add_argument("--min", type=size_arg, default=0, metavar="SIZE",
-                                 help="minimum bytes, or e.g. 100M or 1.5GiB")
+                                 help="minimum size in the selected mode, or e.g. 100M or 1.5GiB")
+            command.add_argument("--logical", action="store_true",
+                                 help="sort and show logical file lengths instead of allocated bytes")
         if name == "changed":
             command.add_argument("--since", type=age_arg, metavar="AGE", help="modified within e.g. 24h or 7d")
         if name == "leftovers":
@@ -563,9 +566,12 @@ def report(args):
         rows = [("Files", len(files)), ("Folders", len(folders)), ("Symlinks", links),
                 ("Other", len(entries) - len(files) - len(folders) - links)]
     elif args.command == "large":
-        selected = sorted((entry for entry in files if entry.info.st_size >= args.min),
-                          key=lambda entry: (-entry.info.st_size, entry.relative.as_posix()))
-        rows = [(human_size(entry.info.st_size), entry_name(entry)) for entry in selected]
+        def file_size(entry):
+            return entry.info.st_size if args.logical else entry.info.st_blocks * 512
+
+        selected = sorted((entry for entry in files if file_size(entry) >= args.min),
+                          key=lambda entry: (-file_size(entry), entry.relative.as_posix()))
+        rows = [(human_size(file_size(entry)), entry_name(entry)) for entry in selected]
     elif args.command == "changed":
         cutoff = time.time() - args.since if args.since is not None else None
         for entry in sorted(files, key=lambda entry: (-entry.info.st_mtime_ns, entry.relative.as_posix())):
@@ -631,6 +637,13 @@ def report(args):
         context.append("incomplete")
     output.context(*context)
     output.section(args.command.capitalize())
+    if args.command == "large":
+        if args.logical:
+            output.note("Logical file lengths; sparse files show their full length.")
+        else:
+            output.note("Allocated file bytes; sparse files count allocated data.")
+            if args.verbose:
+                output.note("Shared APFS blocks can be counted more than once.")
     if args.command == "sizes":
         output.note(("Logical file bytes; " if args.logical else "Allocated file bytes; ") +
                     ("direct files only." if args.direct else "includes all subfolders."))

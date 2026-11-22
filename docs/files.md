@@ -19,7 +19,7 @@ results keep explicit `File` and `Folder` labels. Redirected output and
 | Command | What it does |
 |---|---|
 | `files count -r` | Separate totals for files, folders, symlinks and other entries; excludes the root itself |
-| `files large -r --min 100M` | Largest files first; size suffixes use powers of 1024 |
+| `files large -r --min 100M` | Largest by allocated bytes; `--logical` uses full file lengths; size suffixes use powers of 1024 |
 | `files changed -r --since 7d` | Files by modification time, newest first, with Norwegian timestamps; ages accept `m`, `h`, `d`, `w` |
 | `files sizes` | Allocated file bytes per child folder, including its subfolders |
 | `files empty -r` | Zero-byte files and genuinely empty folders, not folders made empty by exclusions |
@@ -65,7 +65,12 @@ downloads for every report.
 and app-specific iCloud containers. It can contain both downloaded files and
 cloud-only placeholders; it is not itself a cache or cleanup target.
 
-## Folder sizes and cached results
+## File and folder sizes
+
+`large` sorts, displays and applies `--min` to allocated bytes by default,
+matching `sizes`. Add `--logical` to use full file lengths instead; sparse
+files can appear much larger in that mode. `files large --verbose` also notes
+that APFS shared blocks can be counted more than once.
 
 `sizes` scans nested contents for totals unless `--direct` is set. Its `-r`
 flag expands the listing rather than changing how totals are calculated.
@@ -78,6 +83,8 @@ only their allocated data. Use `--logical` to report full file lengths.
 Shared APFS blocks can be counted more than once; outside duplicate
 detection, hard-linked paths count separately. Duplicate savings are
 estimates excluding hard-linked copies; APFS sharing may reduce actual savings.
+
+## Cached size results
 
 Fresh size runs atomically save the full snapshot, including warnings, under
 `${XDG_CACHE_HOME:-~/.cache}/dotfiles/files-sizes/`. Use `files sizes --cached`

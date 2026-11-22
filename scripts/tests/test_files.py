@@ -643,19 +643,41 @@ class FilesTests(unittest.TestCase):
             done.assert_called_once()
 
     def test_large_sort_minimum_limit_and_relative_path_exclusions(self):
-        text = self.run_report("large", "-r", "--min", "1K")
+        text = self.run_report("large", "-r", "--logical", "--min", "1K")
         self.assertIn("2.0 KiB", text)
         self.assertIn("sub/large.bin", text)
         self.assertNotIn("a.txt", text)
-        text = self.run_report("large", "-r", "--limit", "1")
+        text = self.run_report("large", "-r", "--logical", "--limit", "1")
         self.assertIn("sub/large.bin", text)
         self.assertIn("Showing 1 of 7", text)
-        text = self.run_report("large", "-r", "--limit", "0", "--exclude", "sub/*", "--exclude", "*.TXT")
+        text = self.run_report("large", "-r", "--logical", "--limit", "0",
+                               "--exclude", "sub/*", "--exclude", "*.TXT")
         self.assertNotIn("sub/large.bin", text)
         self.assertNotIn("small.py", text)
         self.assertNotIn("b.TXT", text)
         self.assertIn("a.txt", text)
         self.assertNotIn("Showing", text)
+
+    def test_large_defaults_to_allocated_bytes_and_supports_logical_bytes(self):
+        allocated = self.root / "allocated.bin"
+        allocated.write_bytes(os.urandom(2 * 1024 * 1024))
+        sparse = self.root / "sparse.bin"
+        with sparse.open("wb") as file:
+            file.truncate(16 * 1024 * 1024)
+        self.assertGreater(allocated.stat().st_blocks, sparse.stat().st_blocks)
+
+        allocated_report = self.run_report("large", "-r", "--limit", "0")
+        self.assertIn("Allocated file bytes", allocated_report)
+        self.assertNotIn("Shared APFS blocks", allocated_report)
+        self.assertLess(allocated_report.index("allocated.bin"), allocated_report.index("sparse.bin"))
+        verbose_report = self.run_report("large", "-r", "--verbose", "--limit", "0")
+        self.assertIn("Shared APFS blocks", verbose_report)
+        self.assertNotIn("sparse.bin", self.run_report("large", "-r", "--min", "4M"))
+
+        logical_report = self.run_report("large", "-r", "--logical", "--limit", "0")
+        self.assertIn("Logical file lengths", logical_report)
+        self.assertLess(logical_report.index("sparse.bin"), logical_report.index("allocated.bin"))
+        self.assertIn("sparse.bin", self.run_report("large", "-r", "--logical", "--min", "4M"))
 
     def test_clean_prunes_shared_targets_but_preserves_types_and_git(self):
         (self.root / "node_modules" / "nested").mkdir(parents=True)
