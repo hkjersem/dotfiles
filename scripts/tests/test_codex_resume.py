@@ -1029,7 +1029,8 @@ class CodexResumeTests(unittest.TestCase):
 
     def recurring(self, chats, allowed=True, state=None, queued=True, now="2026-10-21T10:00:00+02:00",
                   stopped="2026-10-21T01:00:00+02:00", minutes=15, resets=None, sent=None, after_wait=None,
-                  morning=None, rename_error=None, scan_error=None, limit_end=None, weekly_reset=None):
+                  morning=None, rename_error=None, scan_error=None, limit_end=None, weekly_reset=None,
+                  weekly_used=1):
         """Run one recurring check, set up every minutes, with chats stuck since stopped and a used-up limit
         resetting at resets; allowed is the answer, or the answers in turn, to whether the limits allow use.
         A wait ends at sent, with the chats in after_wait (default: the same) still stuck. Chats are named by
@@ -1058,7 +1059,7 @@ class CodexResumeTests(unittest.TestCase):
         windows = [{"name": "5-hour", "minutes": 300, "used": 100 if resets else 40,
                     "resets": datetime.fromisoformat(resets or limit_end) if resets or limit_end else default_end}]
         if weekly_reset is not None:
-            windows.append({"name": "weekly", "minutes": 10080, "used": 1,
+            windows.append({"name": "weekly", "minutes": 10080, "used": weekly_used,
                             "resets": datetime.fromisoformat(weekly_reset)})
         resumed = []
 
@@ -1309,6 +1310,7 @@ class CodexResumeTests(unittest.TestCase):
                       '{"resumed": {}, "tiers": {"a": {"tier": -1, "marks": 0}}}',
                       '{"resumed": {}, "tiers": {"a": {"tier": 1}}}',
                       '{"resumed": {}, "checked": "2026-10-21T09:00:00"}',
+                      '{"resumed": {}, "weekly_reset": "2026-10-21T09:00:00"}',
                       '{"resumed": {}, "unattended": {"a": {"activity": [], "since": "2026-10-21T09:00:00Z"}}}',
                       '{"resumed": {}, "unattended": {"a": {"activity": ["a", "b", "c", ""], "since": "bad"}}}',
                       '{"resumed": {}, "unattended": {"a": {"activity": ["a", "b", "c", ""], '
@@ -1744,11 +1746,18 @@ class CodexResumeTests(unittest.TestCase):
         self.assertEqual(self.recurring(["b", "c"], state=state, now="2026-10-22T04:30:00+02:00",
                                         **night)[0], ["b", "c"])
 
-    def test_a_new_weekly_window_starts_straight_away_during_the_morning_hold(self):
-        options = {"morning": "09:00", "stopped": "2026-10-21T07:00:00+02:00",
-                   "weekly_reset": "2026-10-28T07:16:00+02:00"}
-        # The weekly window began today at 07.16, so the next check uses it instead of holding until 09.00.
-        resumed, _, state = self.recurring(["a"], now="2026-10-21T07:24:00+02:00", **options)
+    def test_a_used_up_weekly_limit_lifts_the_morning_hold_once_it_resets(self):
+        night = {"morning": "09:00", "stopped": "2026-10-21T01:00:00+02:00"}
+        # A weekly window that merely began tonight, without the limit having been used up, keeps the hold.
+        resumed, _, state = self.recurring(["a"], now="2026-10-21T07:24:00+02:00",
+                                           weekly_reset="2026-10-28T07:16:00+02:00", **night)
+        self.assertEqual((resumed, state["held"], state["weekly_reset"]), ([], ["a"], None))
+        # A check that sees the weekly limit used up records its reset, as the limits stop showing it once it has.
+        _, _, state = self.recurring(["a"], now="2026-10-21T06:30:00+02:00", allowed=False,
+                                     weekly_reset="2026-10-21T07:16:00+02:00", weekly_used=100, **night)
+        self.assertEqual(state["weekly_reset"], "2026-10-21T07:17:00+02:00")
+        resumed, _, state = self.recurring(["a"], state=state, now="2026-10-21T07:24:00+02:00",
+                                           weekly_reset="2026-10-28T07:16:00+02:00", **night)
         self.assertEqual((resumed, state["held"]), (["a"], []))
         # While the weekly limit is used up, its reset at 07.16 is planned as a new window, a minute after it.
         windows = [{"minutes": 300, "used": 100, "resets": datetime.fromisoformat("2026-10-21T07:16:00+02:00")},
