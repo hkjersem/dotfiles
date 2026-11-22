@@ -285,7 +285,8 @@ compdef _dotfiles_clean_docker clean-docker
 _git-amend-date() {
   _arguments \
     '(-h --help)'{-h,--help}'[Show help]' \
-    '--shift[Subtract from each existing date instead of now]' \
+    '(--relative)--shift[Subtract from each existing date instead of now]' \
+    '(--shift)--relative[Add to the first parent’s committer date]' \
     '1:age or quoted date:_dotfiles_age' \
     '2:commit:__git_commits'
 }

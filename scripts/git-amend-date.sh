@@ -8,6 +8,7 @@ for arg in "$@"; do
       python3 "$SCRIPT_DIR/dotfiles-help.py" --render-help "git amend-date" <<'EOF'
 Usage: git amend-date <age | date> [commit]
        git amend-date --shift <age> [commit]
+       git amend-date --relative <age> [commit]
 
 {summary}
 
@@ -15,6 +16,9 @@ An age is a non-negative integer with m, h, d or w (minutes, hours, days,
 weeks). A day is exactly 24 hours. Bare ages mean ago from now; --shift
 subtracts from each existing date independently. Explicit dates use Git's
 date parser, e.g. "2026-10-30T12:00:00+01:00".
+--relative sets both dates to the first parent's committer date plus the age,
+using the seconds from command start and the parent's time zone. Requires a
+parent; 0m can produce a date earlier than the parent.
 
 Defaults to HEAD; an optional hash or revision selects an ancestor on the
 current branch. Rewrites that commit and its descendants, preserving their
@@ -28,6 +32,7 @@ No commit hooks run. Signed commits anywhere in the rewrite are refused.
 Hashes change; published commits require coordinated rewriting.
 
   --shift     Move each existing date back by the given age
+  --relative  Set both dates relative to the first parent's committer date
   -h, --help  Show help
 
 {examples}
@@ -38,10 +43,10 @@ EOF
 done
 
 mode=--ago-seconds
-if [[ ${1:-} == --shift ]]; then
-  mode=--shift-seconds
-  shift
-fi
+case ${1:-} in
+  --shift) mode=--shift-seconds; shift ;;
+  --relative) mode=--relative-seconds; started_at=$(date +%s); shift ;;
+esac
 if [[ $# -lt 1 || $# -gt 2 || -z $1 || $1 == -* || ${2:-HEAD} == -* || ( $# == 2 && -z $2 ) ]]; then
   echo "Error: expected an age or quoted date and optional commit; see git amend-date -h." >&2
   exit 2
@@ -50,9 +55,12 @@ commit=${2:-HEAD}
 # shellcheck source=lib/pm-utils.sh
 source "$SCRIPT_DIR/lib/pm-utils.sh"
 if seconds=$(parse_age_seconds "$1"); then
+  if [[ $mode == --relative-seconds ]]; then
+    exec python3 "$SCRIPT_DIR/git-amend-date.py" "$mode" "$seconds" "$commit" "$started_at"
+  fi
   exec python3 "$SCRIPT_DIR/git-amend-date.py" "$mode" "$seconds" "$commit"
 fi
-if [[ $mode == --shift-seconds || $1 =~ ^[0-9]+[[:alpha:]]?$ ]]; then
+if [[ $mode != --ago-seconds || $1 =~ ^[0-9]+[[:alpha:]]?$ ]]; then
   echo "Error: use an age such as 30m, 1h, 1d or 2w." >&2
   exit 2
 fi

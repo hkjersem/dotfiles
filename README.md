@@ -168,6 +168,9 @@ git whoami
 
 `git amend-date 1d` sets HEAD's author and committer dates to 24 hours ago;
 `git amend-date --shift 1d` moves each existing date back by 24 hours.
+`git amend-date --relative 30m` sets both dates to 30 minutes after the first
+parent's committer date, using its time zone and the seconds when the command
+started. It requires a parent; `0m` can produce a date earlier than the parent.
 It reuses the `m`, `h`, `d`, `w` duration syntax and zsh completion, and also
 accepts a quoted explicit Git date. Append a hash or revision, such as
 `git amend-date 1d HEAD~1`, to change an older commit: descendants on the current

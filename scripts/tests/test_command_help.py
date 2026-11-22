@@ -340,8 +340,8 @@ zpty -d z
 
     def test_git_amend_date_completes_flags_and_shared_duration_units(self):
         flags = self.complete(["git"], " amend-date --", native_git=True)["git"]
-        self.assertEqual(flags, {"--help", "--shift"})
-        for suffix in (" amend-date ", " amend-date --shift "):
+        self.assertEqual(flags, {"--help", "--shift", "--relative"})
+        for suffix in (" amend-date ", " amend-date --shift ", " amend-date --relative "):
             with self.subTest(suffix=suffix):
                 offered = self.complete(["git"], suffix, native_git=True)["git"]
                 self.assertTrue({"24h", "7d", "2w"}.issubset(offered), offered)

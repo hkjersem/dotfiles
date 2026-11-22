@@ -58,7 +58,7 @@ def explicit_date(value):
     return int(match[1]), match[2]
 
 
-def amend(mode, value, commit="HEAD"):
+def amend(mode, value, commit="HEAD", started_at=None):
     reference = git("rev-parse", "--symbolic-full-name", "HEAD").strip().decode()
     old = git("rev-parse", "--verify", "HEAD").strip()
     selected = git("rev-parse", "--verify", "--end-of-options", commit + "^{commit}").strip()
@@ -85,6 +85,14 @@ def amend(mode, value, commit="HEAD"):
     elif mode == "--ago-seconds":
         stamp = int(time.time()) - int(value)
         offset = datetime.fromtimestamp(stamp).astimezone().strftime("%z").encode()
+        targets = {kind: (stamp, offset) for kind in dates}
+    elif mode == "--relative-seconds":
+        if not parents:
+            raise ValueError("relative dates require a parent commit; nothing was changed")
+        _, _, parent_dates = fields(git("cat-file", "commit", parents[0].decode()))
+        stamp, offset = parent_dates[b"committer"]
+        # Replace the parent's seconds with the command-start seconds.
+        stamp = stamp - stamp % 60 + int(value) + int(started_at) % 60
         targets = {kind: (stamp, offset) for kind in dates}
     else:
         targets = {kind: (stamp - int(value), offset) for kind, (stamp, offset) in dates.items()}
@@ -151,10 +159,11 @@ def amend(mode, value, commit="HEAD"):
 
 def main():
     if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
-        print("Usage: git-amend-date.py <--ago-seconds|--shift-seconds|--date> <value> [commit]\n\n"
+        print("Usage: git-amend-date.py <--ago-seconds|--shift-seconds|--relative-seconds|--date> <value> [commit] [start-time]\n\n"
               "Internal helper; use git amend-date instead.\n\n  -h, --help  Show help")
         return 0
-    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("--ago-seconds", "--shift-seconds", "--date"):
+    if not (len(sys.argv) in (3, 4) and sys.argv[1] in ("--ago-seconds", "--shift-seconds", "--date")
+            or len(sys.argv) == 5 and sys.argv[1] == "--relative-seconds"):
         print("Error: internal helper requires a mode and value.", file=sys.stderr)
         return 2
     try:

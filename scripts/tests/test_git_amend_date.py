@@ -109,6 +109,39 @@ class AmendDateTests(unittest.TestCase):
         self.assertEqual(self.git("show", "-s", "--format=%ai %ci").strip(),
                          b"2023-11-15 03:00:00 +0100 2023-11-15 04:10:00 +0200")
 
+    def test_relative_uses_selected_first_parent_committer_and_start_seconds(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        clock = bin_dir / "date"
+        clock.write_text("#!/bin/sh\nprintf '1700000027\\n'\n")
+        clock.chmod(0o755)
+        self.commit("descendant", 1700200000, 1700200600)
+        result = self.run_amend("--relative", "1h", "HEAD~1",
+                                env={"PATH": f"{bin_dir}:{self.env['PATH']}"})
+        self.assertIn("Rewrites 2 hashes", result.stdout)
+        self.assertEqual(self.git("show", "-s", "--format=%at %ct %ai %ci", "HEAD~1").strip(),
+                         b"1700004227 1700004227 2023-11-15 01:23:47 +0200 "
+                         b"2023-11-15 01:23:47 +0200")
+        self.assertEqual(self.dates(), [1700200000, 1700200600])
+
+    def test_relative_zero_warns_if_seconds_precede_parent_and_root_is_refused(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        clock = bin_dir / "date"
+        clock.write_text("#!/bin/sh\nprintf '1699999980\\n'\n")
+        clock.chmod(0o755)
+        env = {"PATH": f"{bin_dir}:{self.env['PATH']}"}
+        before = self.git("rev-parse", "HEAD")
+        result = self.run_amend("--relative", "0m", answer="n", env=env)
+        self.assertIn("Earlier than parent", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        result = self.run_amend("--relative", "1h", "HEAD~1", expected=1, env=env)
+        self.assertIn("require a parent", result.stderr)
+        self.assertNotIn("Change these commit dates?", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.run_amend("--relative", "0m", env=env)
+        self.assertEqual(self.dates(), [1700000580, 1700000580])
+
     def test_earlier_parent_warning_appears_before_confirmation(self):
         result = self.run_amend("--shift", "2d", answer="n")
         self.assertEqual(result.stdout.count("Earlier than parent"), 2)
@@ -125,6 +158,7 @@ class AmendDateTests(unittest.TestCase):
             self.assertEqual(self.git("rev-parse", "HEAD"), old)
         for args, status in (
             ((), 2), (("1",), 2), (("1y",), 2), (("--shift", "tomorrow"), 2),
+            (("--relative", "tomorrow"), 2), (("--relative", "--shift", "1h"), 2),
             (("--shift", "999999999d"), 2), (("not a date",), 1),
             (("--unknown",), 2), (("--shift", "1d", "HEAD", "extra"), 2),
             (("1d", "no-such-commit"), 1), (("1d", "--all"), 2), (("1d", ""), 2),
