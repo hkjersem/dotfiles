@@ -1029,7 +1029,7 @@ class CodexResumeTests(unittest.TestCase):
 
     def recurring(self, chats, allowed=True, state=None, queued=True, now="2026-10-21T10:00:00+02:00",
                   stopped="2026-10-21T01:00:00+02:00", minutes=15, resets=None, sent=None, after_wait=None,
-                  morning=None, rename_error=None, scan_error=None, limit_end=None):
+                  morning=None, rename_error=None, scan_error=None, limit_end=None, weekly_reset=None):
         """Run one recurring check, set up every minutes, with chats stuck since stopped and a used-up limit
         resetting at resets; allowed is the answer, or the answers in turn, to whether the limits allow use.
         A wait ends at sent, with the chats in after_wait (default: the same) still stuck. Chats are named by
@@ -1057,6 +1057,9 @@ class CodexResumeTests(unittest.TestCase):
                 default_end = end
         windows = [{"name": "5-hour", "minutes": 300, "used": 100 if resets else 40,
                     "resets": datetime.fromisoformat(resets or limit_end) if resets or limit_end else default_end}]
+        if weekly_reset is not None:
+            windows.append({"name": "weekly", "minutes": 10080, "used": 1,
+                            "resets": datetime.fromisoformat(weekly_reset)})
         resumed = []
 
         def resume(chat, message, stamp):
@@ -1740,6 +1743,20 @@ class CodexResumeTests(unittest.TestCase):
                                         **night)[0], [])
         self.assertEqual(self.recurring(["b", "c"], state=state, now="2026-10-22T04:30:00+02:00",
                                         **night)[0], ["b", "c"])
+
+    def test_a_new_weekly_window_starts_straight_away_during_the_morning_hold(self):
+        options = {"morning": "09:00", "stopped": "2026-10-21T07:00:00+02:00",
+                   "weekly_reset": "2026-10-28T07:16:00+02:00"}
+        # The weekly window began today at 07.16, so the next check uses it instead of holding until 09.00.
+        resumed, _, state = self.recurring(["a"], now="2026-10-21T07:24:00+02:00", **options)
+        self.assertEqual((resumed, state["held"]), (["a"], []))
+        # While the weekly limit is used up, its reset at 07.16 is planned as a new window, a minute after it.
+        windows = [{"minutes": 300, "used": 100, "resets": datetime.fromisoformat("2026-10-21T07:16:00+02:00")},
+                   {"minutes": 10080, "used": 100, "resets": datetime.fromisoformat("2026-10-21T07:16:00+02:00")}]
+        forecast = codex_resume.limits_forecast(windows, "09:00")
+        planned = codex_resume.resume_times([{"id": "a", "name": "a"}],
+                                            datetime.fromisoformat("2026-10-21T07:00:00+02:00"), [], None, **forecast)
+        self.assertEqual(planned, {"a": datetime.fromisoformat("2026-10-21T07:17:00+02:00")})
 
     def test_resume_times_follow_tiers_windows_and_nights(self):
         def times(*names, now="2026-10-21T23:00:00+02:00"):

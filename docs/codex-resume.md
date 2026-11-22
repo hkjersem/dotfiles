@@ -88,7 +88,9 @@ it, at 23.00 here, a single waiting chat waits for a window from five hours
 before it, at 04.00. Two or more are split: an early window takes the smaller
 half, or only the lowest tier when tiers differ, and takes no later chats. The
 rest wait for the 04.00 window. From an hour after that, at 05.00, chats wait
-for the morning, so a new window is free then.
+for the morning, so a new window is free then. A weekly reset that starts
+within that night overrides this hold: it starts a window at the first check
+after the weekly limit allows use, rather than waiting for morning.
 
 The `--status` list sorts by continuation time, earliest first, then by the
 latest stop within each window. Chats without a planned time come last.

@@ -47,7 +47,8 @@ chat the morning holds back past a window that would otherwise take it also gets
 which never affects scheduling; the check records which chats it added ~ to and removes
 only those. Resuming a chat removes its marks, and so does no longer stopping at a limit,
 as when continued by hand. With --morning HH:MM, nights from ten hours before it split waiting
-chats between an early window and one five hours before it. When a used-up
+chats between an early window and one five hours before it, unless a weekly window
+started that night, which lifts the hold for the rest of it. When a used-up
 limit resets before the next check, the check waits and sends a minute after
 the reset, as --reset does. When each chat was last resumed is recorded before queueing in
 ~/Library/Application Support/codex-resume/recurring.json, with the resumes and
@@ -179,6 +180,7 @@ CHAT_NAMES = "state_5.sqlite"
 LIST_LIMIT = 20
 LIMIT_NAMES = {300: "5-hour", 10080: "weekly"}
 FIVE_HOUR_MINUTES = 300
+WEEKLY_MINUTES = 10080
 # An unused window may report 0% with a reset a full window ahead; allow for clock and rounding drift.
 IDLE_WINDOW_TOLERANCE_SECONDS = 120
 DEFAULT_MESSAGE = "continue"
@@ -1015,7 +1017,27 @@ def five_hour_reset(windows):
     raise RuntimeError("Codex reported no 5-hour usage window; cannot plan automatic resumes.")
 
 
-def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end=None):
+def weekly_window_start(windows):
+    """When the current weekly window started, or, while the weekly limit is used up, when the next one can."""
+    for window in windows:
+        if window["minutes"] == WEEKLY_MINUTES:
+            if window["used"] >= 100:
+                return window["resets"] + timedelta(seconds=RESET_MARGIN_SECONDS)
+            return window["resets"] - timedelta(minutes=WEEKLY_MINUTES)
+    return None
+
+
+def plan_morning(morning, now, weekly_start):
+    """The morning to plan around at now: none once a weekly window has started during the current night."""
+    if morning is None or weekly_start is None:
+        return morning
+    end = next_occurrence(morning, now)
+    if end - NIGHT_LENGTH <= weekly_start <= now < end:
+        return None
+    return morning
+
+
+def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end=None, weekly_start=None):
     """Which of the waiting chats, newest first, to resume at now, and the window that then runs; passed holds the
     start of the window that last passed each chat by.
 
@@ -1028,6 +1050,7 @@ def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end
     """
     window = align_limit_window(window, limit_end, now)
     active = window_active(window, now)
+    morning = plan_morning(morning, now, weekly_start)
     start = limit_end - RECURRING_PERIOD if limit_end is not None and limit_end > now else None
     if active:
         start = window["start"] if start is None else min(start, window["start"])
@@ -1096,13 +1119,14 @@ def pass_by(chats, chosen, window, now, passed):
     return result, passed
 
 
-def resume_times(chats, now, sends, window, morning=None, passed=None, start=None, limit_end=None):
+def resume_times(chats, now, sends, window, morning=None, passed=None, start=None, limit_end=None,
+                 weekly_start=None):
     """When each waiting chat continues, by its id, planning from start, now by default, and assuming the limits
     allow it then and no other chat stops; chats that would continue beyond PLAN_HORIZON from now are left out."""
     sends, waiting, passed, times = list(sends), with_chat_tiers(chats, passed), passed or {}, {}
     moment = start or now
     while waiting and moment is not None and moment <= now + PLAN_HORIZON:
-        chosen, window = plan_resumes(waiting, moment, sends, window, morning, passed, limit_end)
+        chosen, window = plan_resumes(waiting, moment, sends, window, morning, passed, limit_end, weekly_start)
         times.update((chat["id"], moment) for chat in chosen)
         sends += [moment] * len(chosen)
         waiting, passed = pass_by(waiting, chosen, window, moment, passed)
@@ -1110,14 +1134,15 @@ def resume_times(chats, now, sends, window, morning=None, passed=None, start=Non
     return times
 
 
-def window_marks(chats, now, sends, window, morning=None, passed=None, start=None, limit_end=None):
+def window_marks(chats, now, sends, window, morning=None, passed=None, start=None, limit_end=None,
+                 weekly_start=None):
     """For each waiting chat not continuing now, by its id: how many windows it waits, the one it goes in
     included, and whether the morning holds it back past a window that would otherwise take it. Chats planned
     beyond PLAN_HORIZON count as going in the window after the last planned."""
-    times = resume_times(chats, now, sends, window, morning, passed, start, limit_end)
+    times = resume_times(chats, now, sends, window, morning, passed, start, limit_end, weekly_start)
     # Without the morning, a night's early window is an ordinary one that takes later chats.
     daytime = times if morning is None else resume_times(chats, now, sends, window and {**window, "early": False},
-                                                         None, passed, start, limit_end)
+                                                         None, passed, start, limit_end, weekly_start)
     moments = sorted({at for at in times.values() if at > now})
     marks = {}
     for chat in chats:
@@ -1135,10 +1160,10 @@ def chat_activity(chat):
             chat["name"] or "", chat.get("revision", "")]
 
 
-def observe_opportunities(state, waiting, now, morning, limit_end, allowed, minutes):
+def observe_opportunities(state, waiting, now, morning, limit_end, allowed, minutes, weekly_start=None):
     """Track uninterrupted opportunities, then exclude expired chats without making them block other tiers."""
     chosen, window = plan_resumes(waiting, now, state["sends"], state.get("window"), morning,
-                                  state.get("passed"), limit_end)
+                                  state.get("passed"), limit_end, weekly_start)
     checked = datetime.fromisoformat(state["checked"]) if state.get("checked") is not None else None
     continuous = (checked is not None and minutes is not None
                   and 0 <= now.timestamp() - checked.timestamp()
@@ -1156,7 +1181,7 @@ def observe_opportunities(state, waiting, now, morning, limit_end, allowed, minu
     waiting = [chat for chat in waiting if chat["id"] not in expired]
     if expired:
         chosen, window = plan_resumes(waiting, now, state["sends"], state.get("window"), morning,
-                                      state.get("passed"), limit_end)
+                                      state.get("passed"), limit_end, weekly_start)
         for chat in chosen:
             clocks.setdefault(chat["id"], {"activity": chat_activity(chat), "since": now})
     state.update(unattended=clocks, checked=now.isoformat())
@@ -1169,29 +1194,31 @@ def stuck_overview(now, resumed, sends, window=None, morning=None, passed=None, 
     when not within PLAN_HORIZON. Nothing continues before a used-up limit resets."""
     chats = stuck_chats(now, resumed)
     waiting = with_chat_tiers(chats, passed, tiers)
-    start, limit_end = None, None
+    start, limit_end, weekly_start = None, None, None
     expired = set()
     if waiting:
         windows = usage_limits()
         limit_end = five_hour_reset(windows)
+        weekly_start = weekly_window_start(windows)
         window = align_limit_window(window, limit_end, now)
         blocked = any(item["used"] >= 100 for item in windows)
-        chosen, _ = plan_resumes(waiting, now, sends, window, morning, passed, limit_end)
+        chosen, _ = plan_resumes(waiting, now, sends, window, morning, passed, limit_end, weekly_start)
         state = {"sends": sends, "window": window, "passed": passed, "checked": checked,
                  "unattended": unattended or {}}
         waiting, _, _, expired = observe_opportunities(
-            state, waiting, now, morning, limit_end, bool(chosen) and not blocked and usage_allowed(), minutes)
+            state, waiting, now, morning, limit_end, bool(chosen) and not blocked and usage_allowed(), minutes,
+            weekly_start)
         if blocked:
             start = reset_time(windows)
     if start is not None and start > now:
         # Checks until then send nothing, but the running window still passes by the marked chats it does not take.
-        chosen, _ = plan_resumes(waiting, now, sends, window, morning, passed, limit_end)
+        chosen, _ = plan_resumes(waiting, now, sends, window, morning, passed, limit_end, weekly_start)
         rest, passed = pass_by(waiting, chosen, window, now, passed or {})
         renamed = {chat["id"]: chat for chat in rest}
         waiting = [renamed.get(chat["id"], chat) for chat in waiting]
     else:
         start = None
-    times = resume_times(waiting, now, sends, window, morning, passed, start, limit_end)
+    times = resume_times(waiting, now, sends, window, morning, passed, start, limit_end, weekly_start)
     return [(chat, "skip" if chat["id"] in expired else "resume" if times.get(chat["id"]) == now else "wait",
              times.get(chat["id"]))
             for chat in chats]
@@ -1443,7 +1470,8 @@ def limits_forecast(windows, morning):
     is used up, when it resets."""
     used_up = any(window["used"] >= 100 for window in windows)
     return {"morning": morning, "limit_end": five_hour_reset(windows),
-            "start": reset_time(windows) if used_up else None}
+            "start": reset_time(windows) if used_up else None,
+            "weekly_start": weekly_window_start(windows)}
 
 
 def check_stuck_chats(now, morning=None):
@@ -1468,11 +1496,13 @@ def check_stuck_chats(now, morning=None):
         limit_end = forecast["limit_end"]
         previous_window = align_limit_window(previous_window, limit_end, now)
         state["window"] = previous_window
-        chats, window = plan_resumes(waiting, now, sends, previous_window, morning, state["passed"], limit_end)
+        chats, window = plan_resumes(waiting, now, sends, previous_window, morning, state["passed"], limit_end,
+                                     forecast["weekly_start"])
         allowed = bool(chats) and usage_allowed()
         all_waiting = waiting
         waiting, chats, window, expired = observe_opportunities(
-            state, waiting, now, morning, limit_end, allowed, recurring_minutes())
+            state, waiting, now, morning, limit_end, allowed, recurring_minutes(),
+            forecast["weekly_start"])
         expired_tiers = remember_chat_tiers([chat for chat in all_waiting if chat["id"] in expired])
         if not chats:
             resets = reset_before_next_check(now)
@@ -1495,11 +1525,13 @@ def check_stuck_chats(now, morning=None):
             limit_end = forecast["limit_end"]
             previous_window = align_limit_window(previous_window, limit_end, now)
             state["window"] = previous_window
-            chats, window = plan_resumes(waiting, now, sends, previous_window, morning, state["passed"], limit_end)
+            chats, window = plan_resumes(waiting, now, sends, previous_window, morning, state["passed"], limit_end,
+                                         forecast["weekly_start"])
             allowed = bool(chats) and usage_allowed()
             all_waiting = waiting
             waiting, chats, window, expired = observe_opportunities(
-                state, waiting, now, morning, limit_end, allowed, recurring_minutes())
+                state, waiting, now, morning, limit_end, allowed, recurring_minutes(),
+                forecast["weekly_start"])
             expired_tiers = remember_chat_tiers([chat for chat in all_waiting if chat["id"] in expired])
             if not chats:
                 return
