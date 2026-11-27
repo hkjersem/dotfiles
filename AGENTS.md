@@ -79,6 +79,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/clean-targets.sh` | Shared generated-artifact lists and matching patterns for cleanup, clean-copy, repository-audit, and branch-pruning scripts |
 | `scripts/lib/filesystem.py` | Shared cloud-safe filesystem metadata, sizing, cache paths and report warnings, used by file reports and cleanup commands |
 | `scripts/search.py` | Focused ripgrep-backed search with JSON match parsing, shared clean-target exclusions and concise snippets for long lines; --no-clean includes clean targets |
+| `scripts/symlink.py` | Create a symbolic link to an existing folder with an absolute target; never replace an existing destination |
 | `scripts/zoxide-command.py` | Shared zoxide lookup for `zla`, `zcode`, `zopen` and `zfork`; lists or opens a matched folder without changing directory, using fzf when no keywords are given |
 | `scripts/prune-branches.sh` | Delete remotely confirmed stale branches and clean linked worktrees after [y/N] confirmation; --dry-run previews, --include-merged and --include-detached expand eligibility, --older-than retains recent candidates, --stale-after controls old-branch hints. Never deletes never-pushed branches or repositories without a remote. Aliased as prune-branches. See [docs/prune-branches.md](docs/prune-branches.md). |
 | `scripts/lib/stale-branches.sh` | Shared stale-branch and worktree classification for `prune-branches.sh` and the read-only section in `audit-repo.sh` |

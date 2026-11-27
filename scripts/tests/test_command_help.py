@@ -147,6 +147,52 @@ class CommandHelpTests(unittest.TestCase):
             self.assertEqual(native_result.returncode, 23)
             self.assertEqual(sandbox.tool_calls(), "native rg\n")
 
+    def test_symlink_creates_absolute_folder_link_and_refuses_existing_destinations(self):
+        with tempfile.TemporaryDirectory() as root:
+            sandbox = Sandbox(root)
+            source = sandbox.project / "source folder"
+            source.mkdir()
+            (source / "data").write_text("original")
+            destination = sandbox.project / "link folder"
+
+            def run(*args):
+                return subprocess.run(
+                    ["/bin/bash", "-c", 'source "$HOME/.aliases"; symlink "$@"',
+                     "symlink", *args],
+                    cwd=sandbox.project, env=sandbox.env,
+                    capture_output=True, text=True, timeout=10,
+                )
+
+            result = run("source folder", "link folder")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(destination.is_symlink())
+            self.assertEqual(os.readlink(destination), str(source.resolve()))
+            self.assertEqual((destination / "data").read_text(), "original")
+
+            (sandbox.project / "existing").mkdir()
+            (sandbox.project / "existing-file").write_text("keep")
+            (sandbox.project / "broken").symlink_to("missing")
+            for name in ("link folder", "existing", "existing-file", "broken"):
+                with self.subTest(destination=name):
+                    result = run("source folder", name)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Error:", result.stderr)
+            self.assertEqual(list((sandbox.project / "existing").iterdir()), [])
+            self.assertEqual((sandbox.project / "existing-file").read_text(), "keep")
+            self.assertEqual(os.readlink(sandbox.project / "broken"), "missing")
+            self.assertEqual(os.readlink(destination), str(source.resolve()))
+
+            for name in ("missing", "existing-file", ""):
+                with self.subTest(source=name):
+                    result = run(name, "new-link")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Error:", result.stderr)
+                    self.assertFalse((sandbox.project / "new-link").is_symlink())
+
+            result = run("source folder", "missing-parent/link")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Error:", result.stderr)
+
     def test_help_renderer_failures_are_reported_without_running_tools_or_changing_files(self):
         with tempfile.TemporaryDirectory() as root:
             sandbox = Sandbox(root)

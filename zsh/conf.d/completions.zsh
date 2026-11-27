@@ -7,7 +7,7 @@ typeset -ga dotfiles_commands=(
   agent-awake agent-sessions audit-repo clean-caches clean-docker codex-resume copy-clean
   dotfiles-audit dotfiles-defaults dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
   files history-delete install-node nosync npm-globals-diff npm-release-age
-  pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search wipe wipe-clean
+  pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean
   zla zcode zopen zfork
 )
 compdef _gnu_generic $dotfiles_commands

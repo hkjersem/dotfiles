@@ -325,6 +325,10 @@ iCloud files. Reports do not trigger cloud downloads.
 See [file reports](docs/files.md) for all options, size caching, iCloud
 behaviour, leftover matching and examples.
 
+Create a link to an existing folder with `symlink <source> <link>`, for example
+`symlink ~/Developer/my-project ~/Desktop/my-project`. The target is absolute,
+and an existing destination is never replaced.
+
 ## Clean and copy projects
 
 `wipe-clean` removes generated project artifacts after a preview and confirmation.

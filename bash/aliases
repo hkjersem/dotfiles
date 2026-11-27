@@ -201,6 +201,9 @@ server() { python3 -m http.server "${1:-8080}"; }
 # Recursive searches stop at matching or already marked folders.
 nosync() { python3 "$HOME/.dotfiles/scripts/nosync.py" "$@"; }
 
+# Link an existing folder: symlink <source> <link>
+symlink() { python3 "$HOME/.dotfiles/scripts/symlink.py" "$@"; }
+
 # Recursively delete all files/folders matching a name pattern from current dir
 # Usage: wipe <name> [--file|-f|--dir|-d]  (type auto-detected: --file if name has extension, --dir otherwise)
 wipe() { bash "$HOME/.dotfiles/scripts/wipe.sh" "$@"; }
