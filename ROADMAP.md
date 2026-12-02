@@ -57,6 +57,7 @@ _Nothing committed._
 <!-- One-liners not yet worth a brief: "- **Name**: why. When: entry condition." -->
 
 - **Corepack `devEngines.packageManager`**: corepack 0.36 reads it when `packageManager` is missing, but `audit-repo.sh` and `_detect-pm.sh` don't. When: a project uses it.
+- **Bundled JavaScript dependency audits**: check whether `audit-repo`'s npm/pnpm findings miss vulnerable dependencies embedded in framework bundles, and whether an existing tool or narrow supplemental check can report them accurately. When: revisiting `audit-repo` security coverage.
 - **Bun 1.4 support**: use `bun audit fix`, check the `bun outdated` parsing after the Rust rewrite, and fix the outdated "bun does not support catalogs" message. When: Bun is installed on a machine.
 - **codex-resume queue start**: the experimental `thread/queue/start` or `codex queue` could send right away instead of waiting for the app. `--reset` also ignores `rateLimitsByLimitId`. When: next codex-resume change.
 - **COPILOT_HOME warning**: setting it stops Copilot from reading `~/.agents/skills`, so the audit could warn when it is set. When: next time `audit-skills.sh` changes.
