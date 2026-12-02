@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import ctypes
+import errno
 import fnmatch
 import os
 from pathlib import Path
@@ -115,13 +116,25 @@ def latest_mtime(path, *, excludes=(), clean=False, progress=None, local_only=Fa
     inspected = 0
     while pending:
         folder = pending.pop()
-        with os.scandir(folder) as children:
-            for child in children:
+        try:
+            children = os.scandir(folder)
+        except FileNotFoundError:
+            if folder == path:
+                raise
+            # Removed during the scan: the subtree is changing, so it must not look old.
+            newest = max(newest, time.time())
+            continue
+        with children as entries:
+            for child in entries:
                 relative = Path(child.path).relative_to(path).as_posix()
                 if any(fnmatch.fnmatchcase(child.name, pattern)
                        or fnmatch.fnmatchcase(relative, pattern) for pattern in excludes):
                     continue
-                info = child.stat(follow_symlinks=False)
+                try:
+                    info = child.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    newest = max(newest, time.time())
+                    continue
                 if local_only and cloud_only(info):
                     continue
                 kind = "d" if stat.S_ISDIR(info.st_mode) else "f"
@@ -169,6 +182,8 @@ def scan_sizes(root, recursive, direct, excludes, *, logical=False, clean=False,
                 if any(fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(relative, pattern)
                        for pattern in excludes):
                     continue
+                if error == errno.ENOENT:
+                    continue  # Removed during the scan.
                 if error:
                     entry_error = OSError(error, os.strerror(error), str(root / relative))
                     if not isinstance(entry_error, PermissionError):
@@ -181,6 +196,8 @@ def scan_sizes(root, recursive, direct, excludes, *, logical=False, clean=False,
                     try:
                         if cloud_only((root / relative).lstat()):
                             continue
+                    except FileNotFoundError:
+                        continue
                     except PermissionError as exc:
                         warnings[root / relative] = exc
                         continue
@@ -190,6 +207,9 @@ def scan_sizes(root, recursive, direct, excludes, *, logical=False, clean=False,
                         pending.append((relative, depth + 1))
                 elif kind == "f":
                     subtotal += logical_size if logical else allocated_size
+        except FileNotFoundError:
+            if not relative_folder:
+                raise
         except PermissionError as exc:
             if not relative_folder:
                 raise

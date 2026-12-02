@@ -314,13 +314,13 @@ and repeatable `--exclude GLOB`. Listings default to 20 rows; `--limit 0` shows 
 | `files duplicates -r` | Group identical nonempty files |
 | `files caches` | Rank known developer caches |
 | `files caches --include-configured` | Also query configured global locations, with source labels |
-| `files leftovers -r` | Possible agent/temporary leftovers; not deletion recommendations |
+| `files leftovers -r` | `mktemp`/workspace names, agent logs and Claude Desktop sessions; not deletion recommendations |
 
-Use `--clean` to exclude generated artifacts, or `--clean-git` to exclude
-Git metadata too. Warnings are summarized; `--verbose` shows affected paths
-and hidden tool-managed leftover matches. Cloud-only paths are marked
-`[cloud-only]`; `--local-only` excludes them without excluding downloaded
-iCloud files. Reports do not trigger cloud downloads.
+Use `--clean` to exclude generated artifacts and Enonic node storage, or
+`--clean-git` to exclude Git metadata too. Warnings are summarized; `--verbose`
+shows affected paths and hidden tool-managed leftover matches. Cloud-only paths
+are marked `[cloud-only]`; `--local-only` excludes them without excluding
+downloaded iCloud files. Reports do not trigger cloud downloads.
 
 See [file reports](docs/files.md) for all options, size caching, iCloud
 behaviour, leftover matching and examples.

@@ -98,7 +98,10 @@ COMMANDS = (
             "Read-only; queries the npm registry.",
             ("npm-release-age react", "npm-release-age react@19 --all")),
     Command("files", "files", "Find disk space usage, large files, duplicates and leftovers",
-            "Read-only, including files caches and files leftovers; never deletes anything.",
+            "Read-only, including files caches and files leftovers; never deletes anything. "
+            "--clean skips generated artifacts and Enonic node storage; --clean-git also skips Git metadata. "
+            "Leftovers matches mktemp/workspace names, agent logs and Claude Desktop sessions, "
+            "not project agent configuration.",
             ("files sizes", "files large -r", "files duplicates -r", "files caches",
              "files caches --include-configured", "files leftovers")),
     Command("nosync", "files", "Inspect or prevent iCloud syncing for folders",

@@ -17,6 +17,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import weakref
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "files.py"
@@ -154,7 +155,7 @@ class FilesTests(unittest.TestCase):
         sparse = self.root / "sparse.bin"
         with sparse.open("wb") as file:
             file.truncate(1024 * 1024)
-        candidate = self.root / "tmp.old"
+        candidate = self.root / "tmp.Old123"
         candidate.mkdir()
         remote = candidate / "cloud.txt"
         remote.write_text("remote")
@@ -164,10 +165,10 @@ class FilesTests(unittest.TestCase):
             text = self.run_report("large", "--local-only")
             self.assertIn("sparse.bin", text)
             self.assertNotIn("[cloud-only]", text)
-            self.assertNotIn("tmp.old", self.run_report("leftovers", "--older-than", "7d"))
+            self.assertNotIn("tmp.Old123", self.run_report("leftovers", "--older-than", "7d"))
             filtered = self.run_report("leftovers", "--older-than", "7d", "--local-only")
-            self.assertIn("tmp.old", filtered)
-            self.assertRegex(filtered, r"0 B\s+Folder\s+tmp.old")
+            self.assertIn("tmp.Old123", filtered)
+            self.assertRegex(filtered, r"0 B\s+Folder\s+tmp.Old123")
 
     def test_cloud_download_policy_failure_is_explicit_and_does_not_scan(self):
         libc = Mock()
@@ -181,30 +182,73 @@ class FilesTests(unittest.TestCase):
         report.assert_not_called()
         self.assertIn("Operation not permitted", stderr.getvalue())
 
-    def test_leftovers_hides_tool_managed_matches_but_keeps_agent_configuration(self):
-        for name in ("node_modules/tool/tmp.js", "Library/Caches/tool/tmp.state",
-                     ".cache/tool/tmp.js", ".local/share/fnm/lib/tmp.js",
-                     ".vscode/extensions/tool/.claude/config"):
+    def test_leftovers_hides_tool_managed_matches(self):
+        for name in ("node_modules/tool/tmp.Js1234", "Library/Caches/tool/tmp.State1",
+                     ".cache/tool/tmp.Js1234", ".local/share/fnm/lib/tmp.Js1234",
+                     ".vscode/extensions/tool/tmp.State1"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("keep")
-        (self.root / ".copilot").mkdir()
-        (self.root / "tmp.project").write_text("candidate")
+        (self.root / "tmp.Project1").write_text("candidate")
         default = self.run_report("leftovers", "-r", "--limit", "0")
-        self.assertIn(".copilot", default)
-        self.assertIn("tmp.project", default)
+        self.assertIn("tmp.Project1", default)
         self.assertIn("5 tool-managed matches hidden", default)
-        self.assertNotIn("tmp.js", default)
-        self.assertNotIn("tmp.state", default)
+        self.assertNotIn("tmp.Js1234", default)
+        self.assertNotIn("tmp.State1", default)
         verbose = self.run_report("leftovers", "-r", "--verbose", "--limit", "0")
-        self.assertIn("node_modules/tool/tmp.js", verbose)
-        self.assertIn(".vscode/extensions/tool/.claude", verbose)
+        self.assertIn("node_modules/tool/tmp.Js1234", verbose)
+        self.assertIn(".vscode/extensions/tool/tmp.State1", verbose)
         self.assertNotIn("matches hidden", verbose)
 
+    def test_leftovers_does_not_report_old_agent_configuration(self):
+        project = self.root / "Developer/project"
+        project.mkdir(parents=True)
+        for name in (".claude", ".cursor", ".gemini", ".copilot"):
+            config = project / name
+            config.mkdir()
+            settings = config / "settings.json"
+            settings.write_text("{}")
+            os.utime(settings, (0, 0))
+            os.utime(config, (0, 0))
+        for name in (".cursorrules", ".aider.conf.yml", ".aider.chat.history.md"):
+            config = project / name
+            config.write_text("keep")
+            os.utime(config, (0, 0))
+        candidate = project / "task.agent.log"
+        candidate.write_text("log")
+        os.utime(candidate, (0, 0))
+        for options in ((), ("--older-than", "7d"), ("--older-than", "7d", "--verbose")):
+            with self.subTest(options=options):
+                text = self.run_report("leftovers", "-r", "--limit", "0", *options)
+                self.assertIn("Developer/project/task.agent.log", text)
+                for name in (".claude", ".cursor", ".gemini", ".copilot", ".cursorrules", ".aider"):
+                    self.assertNotIn(name, text)
+
+    def test_leftovers_reports_claude_desktop_sessions_and_skips_app_temporary_names(self):
+        session = (self.root / "Library/Application Support/Claude/local-agent-mode-sessions"
+                   / "account/session/agent/local_ditto_session/.claude")
+        session.mkdir(parents=True)
+        (session / "settings.json").write_text("{}")
+        spotlight = self.root / "Library/Developer/CoreSimulator/Devices/device/data/tmp.Abc123"
+        spotlight.parent.mkdir(parents=True)
+        spotlight.write_text("index")
+        for name in ("tmp.spotlight.loc", "tmp.js", "tmp.backup.tar", "tmp.backup", "tmp.config"):
+            (self.root / name).write_text("not mktemp")
+        (self.root / "tmp.Xk3Jq9Lm").mkdir()
+        text = self.run_report("leftovers", "-r", "--limit", "0")
+        self.assertIn("local-agent-mode-sessions/account/session/agent/local_ditto_session/.claude", text)
+        self.assertIn("Claude desktop agent session data", text)
+        self.assertIn("tmp.Xk3Jq9Lm", text)
+        for name in ("tmp.spotlight.loc", "tmp.js", "tmp.backup", "tmp.config", "CoreSimulator"):
+            self.assertNotIn(name, text)
+        self.assertIn("1 tool-managed matches hidden", text)
+        self.assertIn("CoreSimulator/Devices/device/data/tmp.Abc123",
+                      self.run_report("leftovers", "-r", "--limit", "0", "--verbose"))
+
     def test_leftovers_lists_sizes_categories_without_duplicate_subtrees_or_symlinks(self):
-        config = self.root / ".claude"
-        (config / "tmp.inner").mkdir(parents=True)
-        payload = config / "tmp.inner/data"
+        config = self.root / "tmp.Workspace1"
+        (config / "tmp.Inner1").mkdir(parents=True)
+        payload = config / "tmp.Inner1/data"
         payload.write_bytes(b"x" * 100_000)
         log = self.root / "task.agent.log"
         log.write_text("log")
@@ -213,28 +257,47 @@ class FilesTests(unittest.TestCase):
         (nested / "data").write_text("workspace")
         (self.root / ".git").mkdir()
         (self.root / ".git/tmp.hidden").write_text("metadata")
-        (self.root / "tmp.link").symlink_to(config)
+        (self.root / "tmp.Link12").symlink_to(config)
         before = payload.read_bytes()
         with patch.object(Path, "open", side_effect=AssertionError("file contents read")), \
                 patch.object(FILES.subprocess, "run", side_effect=AssertionError("tool executed")):
             text = self.run_report("leftovers", "--limit", "0")
-        self.assertIn("Agent configuration/session data", text)
+        self.assertIn("Temporary/workspace name match", text)
         self.assertIn("Agent log", text)
         self.assertIn("Folder", text)
         self.assertIn("File", text)
         self.assertIn(f"{payload.stat().st_blocks * 512 / 1024:.1f} KiB", text)
-        self.assertLess(text.index(".claude"), text.index("task.agent.log"))
-        for absent in ("tmp.inner", "tmp.link", "wt-old", "tmp.hidden", "a.txt"):
+        self.assertLess(text.index("tmp.Workspace1"), text.index("task.agent.log"))
+        for absent in ("tmp.Inner1", "tmp.Link12", "wt-old", "tmp.hidden", "a.txt"):
             self.assertNotIn(absent, text)
         recursive = self.run_report("leftovers", "-r", "--limit", "0")
         self.assertIn("sub/wt-old", recursive)
         self.assertIn("Temporary/workspace name match", recursive)
         self.assertNotIn("tmp.hidden", recursive)
         self.assertEqual(payload.read_bytes(), before)
-        self.assertTrue((self.root / "tmp.link").is_symlink())
+        self.assertTrue((self.root / "tmp.Link12").is_symlink())
+
+    def test_leftovers_reports_enonic_data_but_skips_node_storage(self):
+        enonic = self.root / ".enonic"
+        snapshots = enonic / "sandboxes/navno/home/snapshots/tmp.Old123"
+        snapshots.mkdir(parents=True)
+        os.utime(snapshots, (0, 0))
+        node = enonic / "sandboxes/navno/home/repo/blob/com.enonic.cms.default/node/tmp.Old123"
+        node.mkdir(parents=True)
+        original_scandir = os.scandir
+
+        def guarded_scandir(path):
+            if Path(path).name == "node":
+                raise AssertionError("Enonic node storage traversed")
+            return original_scandir(path)
+
+        with patch.object(FILES.os, "scandir", side_effect=guarded_scandir):
+            text = self.run_report("leftovers", "-r", "--verbose", "--older-than", "7d")
+        self.assertIn(".enonic/sandboxes/navno/home/snapshots/tmp.Old123", text)
+        self.assertNotIn("com.enonic.cms.default/node", text)
 
     def test_leftovers_age_checks_descendants_and_honours_exclusions(self):
-        candidate = self.root / "tmp.old"
+        candidate = self.root / "tmp.Old123"
         (candidate / "deep").mkdir(parents=True)
         recent = candidate / "deep/recent"
         recent.write_text("new")
@@ -242,15 +305,47 @@ class FilesTests(unittest.TestCase):
             os.utime(path, (0, 0))
         os.utime(recent, (1_700_000_000, 1_700_000_000))
         with patch.object(FILES.time, "time", return_value=1_700_000_001):
-            self.assertNotIn("tmp.old", self.run_report("leftovers", "--older-than", "7d"))
+            self.assertNotIn("tmp.Old123", self.run_report("leftovers", "--older-than", "7d"))
             text = self.run_report("leftovers", "--older-than", "7d",
-                                   "--exclude", "tmp.old/deep/recent")
-        self.assertIn("tmp.old", text)
+                                   "--exclude", "tmp.Old123/deep/recent")
+        self.assertIn("tmp.Old123", text)
         self.assertIn("1970", text)
-        self.assertNotIn("tmp.old", self.run_report("leftovers", "--exclude", "tmp.*"))
+        self.assertNotIn("tmp.Old123", self.run_report("leftovers", "--exclude", "tmp.*"))
+
+    def test_leftovers_age_treats_entries_removed_during_scan_as_recent(self):
+        candidate = self.root / "tmp.Old123"
+        (candidate / "deep/gone").mkdir(parents=True)
+        (candidate / "deep/file").write_text("old")
+        for path in (candidate / "deep/file", candidate / "deep/gone", candidate / "deep", candidate):
+            os.utime(path, (0, 0))
+        original = os.scandir
+
+        def removed(target):
+            @contextlib.contextmanager
+            def listing(path):
+                if Path(path) == candidate / "deep/gone" and target == "folder":
+                    raise FileNotFoundError(2, "No such file or directory", str(path))
+                with original(path) as children:
+                    entries = []
+                    for child in children:
+                        if child.name == "file" and target == "file":
+                            child = Mock(path=child.path, stat=Mock(side_effect=FileNotFoundError(2, "gone")))
+                            child.name = "file"
+                        entries.append(child)
+                    yield iter(entries)
+            return listing
+
+        with patch.object(FILES.time, "time", return_value=1_700_000_001):
+            self.assertIn("tmp.Old123", self.run_report("leftovers", "--older-than", "7d"))
+            for target in ("file", "folder"):
+                with self.subTest(target=target), \
+                        patch.object(FILES.os, "scandir", side_effect=removed(target)):
+                    text = self.run_report("leftovers", "--older-than", "7d")
+                self.assertNotIn("tmp.Old123", text)
+                self.assertNotIn("Warnings", text)
 
     def test_leftovers_warns_unknown_age_and_does_not_treat_permission_failure_as_old(self):
-        (self.root / "tmp.denied").mkdir()
+        (self.root / "tmp.Denied1").mkdir()
         with patch.object(FILES, "latest_mtime", side_effect=PermissionError("denied")):
             text = self.run_report("leftovers")
             self.assertIn("Unknown", text)
@@ -758,6 +853,47 @@ class FilesTests(unittest.TestCase):
                 self.assertIn("clean-git: .git entries excluded",
                               self.run_report(command, "-r", "--clean-git"))
 
+    def test_clean_skips_enonic_node_storage_but_keeps_snapshots_and_git(self):
+        snapshots = self.root / "sub/.enonic/sandboxes/navno/home/snapshots"
+        snapshots.mkdir(parents=True)
+        (snapshots / "snapshot.zip").write_bytes(b"x" * 100)
+        stored = self.root / "sub/.enonic/sandboxes/navno/home/repo/blob/com.enonic.cms.navno-nynorsk/node"
+        stored.mkdir(parents=True)
+        (stored / "content.bin").write_bytes(b"x" * 100)
+        audit = self.root / "sub/.enonic/sandboxes/navno/home/repo/blob/system.auditlog/node/00"
+        audit.mkdir(parents=True)
+        (audit / "audit.bin").write_bytes(b"x" * 100)
+        binary = self.root / "sub/.enonic/sandboxes/navno/home/repo/blob/system-repo/binary"
+        binary.mkdir(parents=True)
+        (binary / "attachment.bin").write_bytes(b"x" * 10)
+        (self.root / ".git").mkdir()
+        (self.root / ".git/HEAD").write_bytes(b"ref")
+
+        unfiltered = self.run_report("large", "-r", "--limit", "0")
+        self.assertIn("sub/.enonic", unfiltered)
+        original_scandir = os.scandir
+
+        def guarded_scandir(path):
+            if Path(path).name == "node":
+                raise AssertionError("Enonic node storage traversed")
+            return original_scandir(path)
+
+        for flag in ("--clean", "--clean-git"):
+            with self.subTest(flag=flag), \
+                    patch.object(FILES.os, "scandir", side_effect=guarded_scandir):
+                filtered = self.run_report("large", "-r", flag, "--limit", "0")
+            self.assertIn("sub/.enonic/sandboxes/navno/home/snapshots/snapshot.zip", filtered)
+            self.assertIn("repo/blob/system-repo/binary/attachment.bin", filtered)
+            self.assertNotIn("/node", filtered)
+            self.assertNotIn("content.bin", filtered)
+            self.assertNotIn("audit.bin", filtered)
+            self.assertEqual(".git/HEAD" in filtered, flag == "--clean")
+            sizes = self.run_report("sizes", "-r", flag, "--logical", "--limit", "0")
+            self.assertRegex(sizes, r"110 B\s+sub/\.enonic\n")
+            self.assertNotIn("/node", sizes)
+        sizes = self.run_report("sizes", "-r", "--limit", "0")
+        self.assertIn("sub/.enonic", sizes)
+
     def test_changed_uses_modification_not_creation_time_and_filters_age(self):
         for path in self.root.rglob("*"):
             if path.is_file() and not path.is_symlink():
@@ -883,7 +1019,7 @@ class FilesTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "")
 
     def test_interruption_reports_failure(self):
-        with patch.object(FILES, "scan", side_effect=KeyboardInterrupt), \
+        with patch.object(FILES, "walk", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
             code = FILES.main(["count", str(self.root)])
         self.assertEqual(code, 130)
@@ -968,6 +1104,72 @@ class FilesTests(unittest.TestCase):
                 self.assertNotIn("sub/nested", compact)
                 self.assertIn("sub/nested", verbose)
 
+    def test_entries_removed_during_scan_are_skipped_without_warnings(self):
+        original = os.scandir
+
+        @contextlib.contextmanager
+        def vanishing(path):
+            if Path(path) == self.root / "sub/nested":
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            with original(path) as children:
+                entries = []
+                for child in children:
+                    if child.name == "large.bin":
+                        child = Mock(path=child.path, stat=Mock(side_effect=FileNotFoundError(2, "gone")))
+                        child.name = "large.bin"
+                    entries.append(child)
+                yield iter(entries)
+
+        original_native = FILES.directory_entries
+
+        def vanishing_native(path):
+            if Path(path) == self.root / "sub/nested":
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            for name, kind, logical_size, allocated_size, error in original_native(path):
+                yield (name, kind, logical_size, allocated_size,
+                       errno.ENOENT if name == "large.bin" else error)
+
+        with patch.object(FILES.os, "scandir", side_effect=vanishing), \
+                patch.object(FILES, "directory_entries", side_effect=vanishing_native):
+            large = self.run_report("large", "-r", "--limit", "0")
+            sizes = self.run_report("sizes", "--logical")
+        self.assertIn("a.txt", large)
+        for text in (large, sizes):
+            self.assertNotIn("large.bin", text)
+            self.assertNotIn("small.py", text)
+            self.assertNotIn("Warnings", text)
+        self.assertRegex(sizes, r"0 B\s+sub\n")
+
+    def test_streaming_reports_keep_only_shown_entries_alive(self):
+        many = self.root / "many"
+        many.mkdir()
+        for index in range(200):
+            (many / f"file{index:03}.txt").write_bytes(b"x" * (index + 1))
+        live = weakref.WeakSet()
+        peak = 0
+
+        class Tracked(FILES.Entry):
+            __slots__ = ("__weakref__",)
+
+            def __init__(self, *args):
+                nonlocal peak
+                super().__init__(*args)
+                live.add(self)
+                peak = max(peak, len(live))
+
+        for args in (("large", "--logical", "--limit", "5"), ("changed", "--limit", "5"),
+                     ("count",), ("types",), ("leftovers",)):
+            with self.subTest(args=args):
+                peak = 0
+                with patch.object(FILES, "Entry", Tracked):
+                    text = self.run_report(*args, "-r")
+                # Retaining every scanned entry would keep over 200 alive at once.
+                self.assertGreater(peak, 0)
+                self.assertLess(peak, 20)
+                if args[0] == "large":
+                    self.assertIn("many/file199.txt", text)
+                    self.assertRegex(text, r"Showing 5 of 2\d\d;")
+
     def test_denied_metadata_skips_only_that_entry(self):
         original = os.scandir
 
@@ -1026,7 +1228,7 @@ class FilesTests(unittest.TestCase):
 
     def test_invalid_arguments_and_help_never_scan(self):
         for args in (["--help"], ["large", "--help"], ["count", "--help"]):
-            with self.subTest(args=args), patch.object(FILES, "scan", side_effect=AssertionError("scan")), \
+            with self.subTest(args=args), patch.object(FILES, "walk", side_effect=AssertionError("scan")), \
                     contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(SystemExit) as caught:
                     FILES.main(args)

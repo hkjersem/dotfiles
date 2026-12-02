@@ -36,12 +36,19 @@ Listings show up to 20 rows or duplicate groups; `--limit 0` shows all.
 
 Add `--clean` to a path-based report to exclude generated directories and file
 patterns shared with `wipe-clean` and `copy-clean`, such as `node_modules`,
-`dist`, `.venv` and `*.tsbuildinfo`. The report marks when this filter is active.
+`dist`, `.venv` and `*.tsbuildinfo`. In addition to those targets, it skips
+Enonic XP node stores (`repo/blob/*/node`): content-addressed shards with
+millions of hash-named files in every repository, `system.auditlog` the
+largest. `wipe-clean` and `copy-clean` do not use this extra exclusion. Other
+Enonic data, such as snapshots, indexes, binaries and logs, remains included,
+and `files sizes` without `--clean` still totals the node stores.
+The report marks when this filter is active.
 It does not exclude Git metadata or apply `.gitignore`.
 
 Use `--clean-git` for the same exclusions plus `.git` directories and worktree
 pointer files at every depth. It does not hide `.gitignore`, `.github`, or
-other Git-ignored project files. `leftovers` always excludes `.git`.
+other Git-ignored project files. `leftovers` always excludes `.git` and Enonic
+node stores.
 
 ## Warnings and cloud-only entries
 
@@ -51,7 +58,13 @@ Cloud-only counts appear below the results with a `--local-only` hint;
 `--verbose` adds the explanation of cloud traversal and duplicate hashing.
 Affected child folder sizes show `Unknown`, not zero. An unreadable target
 folder, other I/O errors, or detected changes during duplicate hashing fail
-explicitly. Reports are snapshots, not a transactional view of changing folders.
+explicitly. Entries removed during a scan, such as files a running service
+rotates, are skipped without a warning. Reports are snapshots, not a
+transactional view of changing folders.
+
+Path reports stream entries and keep only the rows they show: `--limit N`
+keeps N rows, and `count` and `types` keep only totals. `--limit 0`, `empty`
+and `duplicates` keep compact metadata for every candidate.
 
 Cloud-only entries are marked `[cloud-only]` wherever their paths are listed.
 Use `--local-only` with any path-based report to exclude them, for example
@@ -107,11 +120,15 @@ output stay quiet. Cached size reports do not scan.
 
 ## Possible leftovers
 
-`leftovers` matches agent configuration/session names (`.claude`, `.cursor`,
-`.gemini`, `.copilot`, `.cursorrules`, `.aider*`), agent logs (`*.agent.log`)
-and broad temporary/workspace names (`tmp.*`, `wt-*`, `agent-workspace*`,
-`agent-work-*`, `nav-pilot-e2e-bin*`). These are candidates for inspection,
-not proof that anything is disposable.
+`leftovers` matches agent logs (`*.agent.log`), `mktemp` names (`tmp.` plus
+at least six letters or digits and no extension, such as `tmp.Xk3Jq9Lm`),
+workspace names (`wt-*`, `agent-workspace*`, `agent-work-*`,
+`nav-pilot-e2e-bin*`) and Claude Desktop agent-session `.claude` folders under
+`local-agent-mode-sessions`. Names such as `tmp.js` or `tmp.spotlight.loc`
+are application files, not temporary leftovers. Other agent configuration
+(`.claude`, `.copilot`, `.cursor`, `.gemini`, `.cursorrules`, `.aider*`) is
+not a candidate merely because it is old. These are candidates for
+inspection, not proof that anything is disposable.
 
 Only the requested directory is searched; `-r` discovers nested candidates.
 Matching folders are shown once with their full included subtree size.
@@ -123,9 +140,8 @@ metadata traversal beyond native sizing. Unreadable ages do not qualify for
 an age filter and produce warnings.
 
 Matches inside `node_modules`, `.cache`, `.local/share/fnm`,
-`.vscode/extensions` and `Library/Caches` are hidden and counted separately;
-`--verbose` includes them. Agent folders outside these tool-managed trees
-remain visible, without implying they should be deleted.
+`.vscode/extensions`, `Library/Caches` and `Library/Developer/CoreSimulator`
+are hidden and counted separately; `--verbose` includes them.
 
 ## Developer caches
 

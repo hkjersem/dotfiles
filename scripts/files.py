@@ -2,12 +2,12 @@
 """Read-only filesystem reports for the files shell command."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import ctypes
-from dataclasses import dataclass
 from datetime import datetime
 import fnmatch
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path
@@ -46,13 +46,41 @@ MONTHS = (
 )
 SIZE_CACHE_VERSION = 3
 SIZE_CACHE_TTL = 24 * 60 * 60
+# Enonic XP's content-addressed node shards hold millions of hash-named files in every
+# repository (system.auditlog grows the largest); snapshots, logs and indexes stay visible.
+ENONIC_NODE_EXCLUDES = ("**/repo/blob/*/node", "repo/blob/*/node")
 
 
-@dataclass
+class Info:
+    """The stat fields the reports use; a full stat_result costs about twice as much memory."""
+    __slots__ = ("st_mode", "st_size", "st_blocks", "st_mtime", "st_mtime_ns", "st_ctime_ns",
+                 "st_dev", "st_ino", "st_nlink", "st_flags")
+
+    def __init__(self, info):
+        for name in self.__slots__:
+            setattr(self, name, getattr(info, name))
+
+
 class Entry:
-    path: Path
-    relative: Path
-    info: os.stat_result
+    """A scanned entry, stored as one string so large scans stay compact."""
+    __slots__ = ("_path", "_start", "info")
+
+    def __init__(self, path, relative, info):
+        self._path = str(path)
+        self._start = len(self._path) - len(str(relative))
+        self.info = info if isinstance(info, Info) else Info(info)
+
+    @property
+    def path(self):
+        return Path(self._path)
+
+    @property
+    def relative(self):
+        return Path(self._path[self._start:])
+
+    @property
+    def relative_text(self):
+        return self._path[self._start:]
 
 
 def entry_name(entry):
@@ -78,13 +106,13 @@ def parser():
         allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
         description=command_help.description("files") + "\n\n"
                     "Defaults to the current folder; includes hidden entries.\n"
-                    "Never follows symlinks. Leftovers excludes .git and hides tool-managed matches.",
+                    "Never follows symlinks. Leftovers excludes .git and Enonic node storage and hides tool-managed matches.",
         epilog=command_help.help_epilog("files", "Options (after the command; see files <command> --help):\n"
                "  -r, --recursive  Descend into subfolders\n"
                "  -v, --verbose  Show warning paths; add APFS detail for large and matches for leftovers\n"
                "  --local-only  Exclude cloud-only files and folders\n"
-               "  --clean  Exclude wipe-clean's shared generated-artifact targets\n"
-               "  --clean-git  Exclude generated artifacts and .git entries at every depth\n"
+               "  --clean  Exclude shared generated-artifact targets and Enonic node storage\n"
+               "  --clean-git  Apply --clean and exclude .git entries at every depth\n"
                "  --exclude GLOB  Skip a name or relative-path glob; repeatable\n"
                "  --limit N  Show at most N rows/groups (default 20; 0 means all)\n"
                "  --min SIZE  Minimum size for large in the selected size mode (bytes, K, M, G, T; base 1024)\n"
@@ -114,9 +142,9 @@ def parser():
         command.add_argument("-r", "--recursive", action="store_true",
                              help="also list nested folders" if name == "sizes" else "descend into subfolders")
         command.add_argument("--clean", action="store_true",
-                             help="exclude wipe-clean's shared generated-artifact targets")
+                             help="exclude shared generated-artifact targets and Enonic node storage")
         command.add_argument("--clean-git", action="store_true",
-                             help="exclude generated artifacts and .git entries at every depth")
+                             help="apply --clean and exclude .git entries at every depth")
         command.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                              help="skip a name or relative-path glob; repeatable")
         if name != "count":
@@ -147,32 +175,37 @@ def modified_time(timestamp):
     return f"{stamp.day}. {MONTHS[stamp.month - 1]} {stamp.year}, kl. {stamp:%H.%M.%S}"
 
 
-def scan(root, recursive, excludes, *, clean=False, warnings=None, progress=None, prune_matches=None,
+def walk(root, recursive, excludes, *, clean=False, warnings=None, progress=None, prune_matches=None,
          local_only=False):
-    entries = []
+    """Yield included entries one at a time; callers keep only what their report needs."""
     inspected = 0
     warnings = warnings if warnings is not None else {}
     targets = clean_targets() if clean else {}
-    pending = [root]
+    root_text = str(root)
+    start = len(root_text) if root_text.endswith("/") else len(root_text) + 1
+    pending = [root_text]
     while pending:
         folder = pending.pop()
+        folder_path = Path(folder)
         if progress:
-            progress.update(folder, inspected)
+            progress.update(folder_path, inspected)
         try:
-            if cloud_only(folder.lstat()):
-                warnings[folder] = CloudOnlyDirectoryError("Cloud-only folder contents were not inspected")
+            if cloud_only(folder_path.lstat()):
+                warnings[folder_path] = CloudOnlyDirectoryError("Cloud-only folder contents were not inspected")
                 continue
             with os.scandir(folder) as children:
                 for child in children:
                     inspected += 1
                     if progress:
-                        progress.update(folder, inspected)
-                    relative = Path(child.path).relative_to(root)
+                        progress.update(folder_path, inspected)
+                    relative = child.path[start:]
                     if any(fnmatch.fnmatchcase(child.name, pattern)
-                           or fnmatch.fnmatchcase(relative.as_posix(), pattern) for pattern in excludes):
+                           or fnmatch.fnmatchcase(relative, pattern) for pattern in excludes):
                         continue
                     try:
                         info = child.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue  # Removed during the scan, e.g. by a running service.
                     except PermissionError as exc:
                         warnings[Path(child.path)] = exc
                         continue
@@ -181,29 +214,50 @@ def scan(root, recursive, excludes, *, clean=False, warnings=None, progress=None
                         continue
                     if local_only and cloud_only(info):
                         continue
-                    entries.append(Entry(Path(child.path), relative, info))
+                    yield Entry(child.path, relative, info)
                     if (stat.S_ISDIR(info.st_mode) and recursive
-                            and not (prune_matches and prune_matches(relative))):
+                            and not (prune_matches and prune_matches(Path(relative)))):
                         if cloud_only(info):
                             warnings[Path(child.path)] = CloudOnlyDirectoryError(
                                 "Cloud-only folder contents were not inspected")
                         else:
-                            pending.append(Path(child.path))
-        except PermissionError as exc:
-            if folder == root:
+                            pending.append(child.path)
+        except FileNotFoundError:
+            if folder == root_text:
                 raise
-            warnings[folder] = exc
-    return entries
+        except PermissionError as exc:
+            if folder == root_text:
+                raise
+            warnings[Path(folder)] = exc
+
+
+def ranked(candidates, limit, key):
+    """Return the first `limit` candidates by key (all when 0) and how many there were."""
+    total = 0
+
+    def counted():
+        nonlocal total
+        for candidate in candidates:
+            total += 1
+            yield candidate
+
+    selected = heapq.nsmallest(limit, counted(), key=key) if limit else sorted(counted(), key=key)
+    return selected, total
+
+
+# mktemp names: tmp. plus at least six random letters or digits, including an uppercase letter
+# or digit, and no extension; words such as tmp.backup are application names.
+MKTEMP_NAME = re.compile(r"tmp\.(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{6,}")
 
 
 def leftover_reason(relative):
     name = relative.name
-    if name in (".claude", ".cursor", ".gemini", ".copilot", ".cursorrules") or name.startswith(".aider"):
-        return "Agent configuration/session data"
+    if name == ".claude" and "local-agent-mode-sessions" in relative.parts[:-1]:
+        return "Claude desktop agent session data"
     if fnmatch.fnmatchcase(name, "*.agent.log"):
         return "Agent log"
-    if any(fnmatch.fnmatchcase(name, pattern) for pattern in
-           ("tmp.*", "wt-*", "agent-workspace*", "agent-work-*", "nav-pilot-e2e-bin*")):
+    if MKTEMP_NAME.fullmatch(name) or any(fnmatch.fnmatchcase(name, pattern) for pattern in
+                                          ("wt-*", "agent-workspace*", "agent-work-*", "nav-pilot-e2e-bin*")):
         return "Temporary/workspace name match"
     return None
 
@@ -211,18 +265,19 @@ def leftover_reason(relative):
 def tool_managed(relative):
     return ("node_modules" in relative.parts or ".cache" in relative.parts
             or any(relative.is_relative_to(prefix) for prefix in
-                   (".local/share/fnm", ".vscode/extensions", "Library/Caches")))
+                   (".local/share/fnm", ".vscode/extensions", "Library/Caches",
+                    "Library/Developer/CoreSimulator")))
 
 
 def report_leftovers(args, root):
-    excludes = args.exclude + [".git"]
+    excludes = args.exclude + [".git", *ENONIC_NODE_EXCLUDES]
     warnings = {}
     rows = []
     hidden = 0
     cutoff = time.time() - args.older_than if args.older_than is not None else None
     progress = ScanProgress(root, True)
     try:
-        entries = scan(root, args.recursive, excludes, clean=args.clean or args.clean_git,
+        entries = walk(root, args.recursive, excludes, clean=args.clean or args.clean_git,
                        warnings=warnings, progress=progress, prune_matches=leftover_reason,
                        local_only=args.local_only)
         for entry in entries:
@@ -254,6 +309,8 @@ def report_leftovers(args, root):
                         size = None
                 else:
                     size = entry.info.st_blocks * 512
+            except FileNotFoundError:
+                continue  # The candidate was removed during the scan.
             except (PermissionError, CloudOnlyDirectoryError) as exc:
                 denied[entry.path] = exc
             warnings.update(denied)
@@ -264,7 +321,7 @@ def report_leftovers(args, root):
         progress.close()
     context = [display(root), "recursive" if args.recursive else "non-recursive"]
     if args.clean or args.clean_git:
-        context.append("clean: generated artifacts excluded")
+        context.append("clean: generated artifacts excluded; Enonic node storage excluded")
     if args.clean_git:
         context.append("clean-git: .git entries excluded")
     if args.local_only:
@@ -273,7 +330,7 @@ def report_leftovers(args, root):
         context.append("incomplete")
     output.context(*context)
     output.section("Possible leftovers")
-    output.note("Name matches only, not a deletion recommendation. Git metadata is excluded.")
+    output.note("Name matches only, not a deletion recommendation. Git metadata and Enonic node storage are excluded.")
     for size, newest, name, folder, reason, cloud in sorted(
             rows, key=lambda row: (row[0] is None, -(row[0] or 0), row[2]))[:args.limit or None]:
         print(f"  {human_size(size) if size is not None else 'Unknown':>12}  "
@@ -455,9 +512,15 @@ def duplicate_groups(files, warnings=None, progress=None):
     return sorted(verified, key=lambda group: (-group[0].info.st_size, group[0].relative.as_posix()))
 
 
+def report_excludes(args):
+    return (args.exclude + (list(ENONIC_NODE_EXCLUDES) if args.clean or args.clean_git else [])
+            + ([".git"] if args.clean_git else []))
+
+
 def size_cache_path(root, args):
     settings = [SIZE_CACHE_VERSION, str(root), args.recursive, args.direct, args.logical, args.clean or args.clean_git,
-                args.clean_git, args.local_only, sorted(set(args.exclude))]
+                args.clean_git, args.local_only,
+                sorted(set(report_excludes(args)))]
     if args.clean or args.clean_git:
         settings.append((Path(__file__).resolve().parent / "lib" / "clean-targets.sh").read_text())
     key = hashlib.sha256(json.dumps(settings).encode()).hexdigest()
@@ -534,51 +597,82 @@ def report(args):
     if args.command == "leftovers":
         report_leftovers(args, root)
         return
-    excludes = args.exclude + ([".git"] if args.clean_git else [])
+    excludes = report_excludes(args)
     warnings = {}
     cloud_paths = set()
     cache_path = size_cache_path(root, args) if sizes else None
     if sizes:
         clean_size_cache(cache_path.parent)
     progress = ScanProgress(root, not cached)
+    rows = []
+    groups = []
+    total = None
+    cloud_count = 0
+    files = []
+    folders = []
     try:
         if cached:
             totals, warnings, cloud_paths, created = load_size_cache(cache_path)
-            entries = []
         elif sizes:
             totals = scan_sizes(root, args.recursive, args.direct, excludes, logical=args.logical,
                                 clean=args.clean or args.clean_git, warnings=warnings, progress=progress,
                                 local_only=args.local_only, cloud_paths=cloud_paths)
             save_size_cache(cache_path, totals, warnings, cloud_paths)
-            entries = []
         else:
-            entries = scan(root, args.recursive, excludes,
-                           clean=args.clean or args.clean_git, warnings=warnings, progress=progress,
-                           local_only=args.local_only)
+            def included():
+                nonlocal cloud_count
+                for entry in walk(root, args.recursive, excludes, clean=args.clean or args.clean_git,
+                                  warnings=warnings, progress=progress, local_only=args.local_only):
+                    cloud_count += cloud_only(entry.info)
+                    yield entry
+
+            def regular(entries):
+                return (entry for entry in entries if stat.S_ISREG(entry.info.st_mode))
+
+            # Stream entries and keep only what each report shows, so home-sized scans stay small.
+            limit = getattr(args, "limit", 0)
+            if args.command == "count":
+                counts = Counter()
+                for entry in included():
+                    mode = entry.info.st_mode
+                    counts["Files" if stat.S_ISREG(mode) else "Folders" if stat.S_ISDIR(mode)
+                           else "Symlinks" if stat.S_ISLNK(mode) else "Other"] += 1
+                rows = [(name, counts[name]) for name in ("Files", "Folders", "Symlinks", "Other")]
+            elif args.command == "large":
+                def file_size(entry):
+                    return entry.info.st_size if args.logical else entry.info.st_blocks * 512
+
+                selected, total = ranked((entry for entry in regular(included())
+                                          if file_size(entry) >= args.min), limit,
+                                         lambda entry: (-file_size(entry), entry.relative_text))
+                rows = [(human_size(file_size(entry)), entry_name(entry)) for entry in selected]
+            elif args.command == "changed":
+                cutoff = time.time() - args.since if args.since is not None else None
+                selected, total = ranked((entry for entry in regular(included())
+                                          if cutoff is None or entry.info.st_mtime >= cutoff), limit,
+                                         lambda entry: (-entry.info.st_mtime_ns, entry.relative_text))
+                rows = [(modified_time(entry.info.st_mtime), entry_name(entry)) for entry in selected]
+            elif args.command == "types":
+                totals = defaultdict(lambda: [0, 0])
+                for entry in regular(included()):
+                    key = entry.relative.suffix.lower() or "(no extension)"
+                    totals[key][0] += 1
+                    totals[key][1] += entry.info.st_size
+                rows = [(f"{count:>6}  {human_size(size):>12}", display(extension))
+                        for extension, (count, size) in sorted(totals.items(),
+                                                               key=lambda item: (-item[1][0], item[0]))]
+            elif args.command == "empty":
+                for entry in included():
+                    if stat.S_ISDIR(entry.info.st_mode):
+                        folders.append(entry)
+                    elif stat.S_ISREG(entry.info.st_mode) and not entry.info.st_size:
+                        files.append(entry)
+            elif args.command == "duplicates":
+                files = [entry for entry in regular(included())
+                         if entry.info.st_size and not cloud_only(entry.info)]
     finally:
         progress.close()
-    files = [entry for entry in entries if stat.S_ISREG(entry.info.st_mode)]
-    folders = [entry for entry in entries if stat.S_ISDIR(entry.info.st_mode)]
-    rows = []
-    groups = []
-    if args.command == "count":
-        links = sum(stat.S_ISLNK(entry.info.st_mode) for entry in entries)
-        rows = [("Files", len(files)), ("Folders", len(folders)), ("Symlinks", links),
-                ("Other", len(entries) - len(files) - len(folders) - links)]
-    elif args.command == "large":
-        def file_size(entry):
-            return entry.info.st_size if args.logical else entry.info.st_blocks * 512
-
-        selected = sorted((entry for entry in files if file_size(entry) >= args.min),
-                          key=lambda entry: (-file_size(entry), entry.relative.as_posix()))
-        rows = [(human_size(file_size(entry)), entry_name(entry)) for entry in selected]
-    elif args.command == "changed":
-        cutoff = time.time() - args.since if args.since is not None else None
-        for entry in sorted(files, key=lambda entry: (-entry.info.st_mtime_ns, entry.relative.as_posix())):
-            if cutoff is not None and entry.info.st_mtime < cutoff:
-                continue
-            rows.append((modified_time(entry.info.st_mtime), entry_name(entry)))
-    elif args.command == "sizes":
+    if args.command == "sizes":
         incomplete = set()
         for path in warnings:
             relative = path.relative_to(root)
@@ -590,7 +684,7 @@ def report(args):
                 sorted(totals.items(), key=lambda item: (-item[1], item[0]))
                 if args.recursive or len(name.parts) == 1]
     elif args.command == "empty":
-        rows = [("File", entry_name(entry)) for entry in files if not entry.info.st_size]
+        rows = [("File", entry_name(entry)) for entry in files]
         try:
             for count, entry in enumerate(folders, 1):
                 progress.update(entry.path, count, phase="Checking", unit="folders inspected")
@@ -606,18 +700,9 @@ def report(args):
             progress.close()
         rows.sort(key=lambda row: row[1])
         rows = [(kind, output.listing_name(name, kind.lower())) for kind, name in rows]
-    elif args.command == "types":
-        totals = defaultdict(lambda: [0, 0])
-        for entry in files:
-            key = entry.relative.suffix.lower() or "(no extension)"
-            totals[key][0] += 1
-            totals[key][1] += entry.info.st_size
-        rows = [(f"{count:>6}  {human_size(size):>12}", display(extension))
-                for extension, (count, size) in sorted(totals.items(), key=lambda item: (-item[1][0], item[0]))]
     elif args.command == "duplicates":
         try:
-            groups = duplicate_groups([entry for entry in files if not cloud_only(entry.info)],
-                                      warnings, progress)
+            groups = duplicate_groups(files, warnings, progress)
         finally:
             progress.close()
 
@@ -628,7 +713,7 @@ def report(args):
         age = int(time.time() - created)
         context.append(f"cached: {age // 3600}h {(age % 3600) // 60}m {age % 60}s old")
     if args.clean or args.clean_git:
-        context.append("clean: generated artifacts excluded")
+        context.append("clean: generated artifacts excluded; Enonic node storage excluded")
     if args.clean_git:
         context.append("clean-git: .git entries excluded")
     if args.local_only:
@@ -673,11 +758,11 @@ def report(args):
             print(f"  {label:<12}  {detail}")
         if not rows:
             output.note("No matches.")
-        total = len(rows)
+        total = len(rows) if total is None else total
     limit = getattr(args, "limit", 0)
     if limit and total > limit:
         output.note(f"Showing {limit} of {total}; use --limit 0 to show all.")
-    cloud_count = sum(cloud_only(entry.info) for entry in entries) + len(cloud_paths)
+    cloud_count += len(cloud_paths)
     if cloud_count:
         noun = "entry" if cloud_count == 1 else "entries"
         output.note(f"{cloud_count:,} cloud-only {noun} " +
