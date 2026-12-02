@@ -100,6 +100,30 @@ class RoadmapScriptTests(unittest.TestCase):
         self.run_script("sync")
         self.assertIn("- **Plugins**: out of scope.", index.read_text())
 
+    def test_sync_preserves_index_when_brief_directory_is_missing(self):
+        index = self.write("ROADMAP.md",
+                           "# Roadmap\n\n<!-- roadmap:start -->\nExisting index.\n<!-- roadmap:end -->\n")
+        before = index.read_bytes()
+
+        result = self.run_script("sync")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("brief directory not found", result.stdout)
+        self.assertEqual(index.read_bytes(), before)
+
+    def test_sync_preserves_index_when_brief_front_matter_is_malformed(self):
+        self.init()
+        index = self.root / "ROADMAP.md"
+        before = index.read_bytes()
+        self.write("roadmap/new.md", brief("title: New\nstatus: idea"))
+        self.write("roadmap/malformed.md", "---\nstatus ready\n---\n")
+
+        result = self.run_script("sync")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("error: roadmap/malformed.md", result.stdout)
+        self.assertEqual(index.read_bytes(), before)
+
     def test_check_reports_stale_index_and_misplaced_statuses(self):
         self.init()
         self.write("roadmap/unsynced.md", brief("title: Unsynced\nstatus: planned"))
