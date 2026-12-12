@@ -92,8 +92,9 @@ with `!` in a title to stagger chats behind unmarked ones and `--morning`
 to plan nights. Chats a temporary error stopped, such as the model being at
 capacity, continue at the next check. Each tier gets separate Codex usage
 windows. Waiting chats show one `!` per window they wait, so a chat the next
-window takes has one, and a `~` when `--morning` holds them back. A used-up
-weekly limit that resets at night lifts the morning hold. The three-chat cap resets with Codex's five-hour limit,
+window takes has one, and a `~` when `--morning` holds them back. A `>` marks a
+chat whose message is queued but not yet sent, until a later check opens it. A used-up
+weekly limit that resets at night sends up to three chats at once, so the new week starts while you sleep, keeping one back for the next window when no other chat waits. The three-chat cap resets with Codex's five-hour limit,
 not five hours after each resume. The 24-hour unattended clock resets on
 activity, quota or scheduling barriers, and missed checks—not just because a
 stop is old. The scan covers chats with a catalogue update or session-log

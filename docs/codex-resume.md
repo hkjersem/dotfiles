@@ -89,11 +89,20 @@ before it, at 04.00. Two or more are split: an early window takes the smaller
 half, or only the lowest tier when tiers differ, and takes no later chats. The
 rest wait for the 04.00 window. From an hour after that, at 05.00, chats wait
 for the morning, so a new window is free then. When a used-up weekly limit
-resets during that night, the hold is lifted for the rest of it, and waiting
-chats continue at the first check after the reset. A weekly window that simply
+resets during that night, outside the 04.00 window, up to three chats from the
+lowest tier continue at the first check after the reset, so the new week's
+allowance is used while you sleep. That window takes no later chats; the rest
+follow the night plan from when it ends. When that would leave no chat
+waiting, one of two or more is kept back to start the next window, so it
+starts even if the others finish. A reset at 05.10 thus sends three chats then
+and the next three at 10.10, and one at 01.10 sends three then and the next at
+09.00. With only three chats waiting, two go at the reset and the third at
+10.10 or 09.00; a single chat goes at the reset. A weekly window that simply
 begins at night, without the limit having been used up, keeps the hold. The
 check records the reset time when it sees the weekly limit used up, since the
-limits no longer show it once it has reset.
+limits no longer show it once it has reset. If the limits stop showing it used
+up before that time, as when OpenAI resets limits for everyone, it counts as
+reset at that check.
 
 The `--status` list sorts by continuation time, earliest first, then by the
 latest stop within each window. Chats without a planned time come last.
@@ -168,6 +177,15 @@ screen is unlocked, and you've used the Mac within the last five minutes. It
 is tried again every few seconds, so it still opens once you step away. If
 the app hasn't taken the message within two minutes, the message stays queued
 and the app sends it once you open the chat; the command doesn't wait for that.
+When `--recurring` queues several chats, the app only sends in the chat it
+shows, so they are opened one at a time: the next once the app has taken the
+open chat's message, or after its two minutes are up. A message still queued
+when a `--recurring` check is done is saved in its record, and each later check
+tries to open the chat again, one at a time, until the app takes it or five
+hours have passed. Meanwhile, the chat's title starts with `>`, which is removed
+once the app takes the message or the checks stop trying. When you may be using
+the app, the log says why the chat was not opened and that the next check tries
+again.
 
 If Codex is still replying in that chat, `continue` is dropped, while a
 `--message` is queued to follow the reply. When it's unclear whether a message

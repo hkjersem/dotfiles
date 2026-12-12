@@ -1030,12 +1030,12 @@ class CodexResumeTests(unittest.TestCase):
     def recurring(self, chats, allowed=True, state=None, queued=True, now="2026-10-21T10:00:00+02:00",
                   stopped="2026-10-21T01:00:00+02:00", minutes=15, resets=None, sent=None, after_wait=None,
                   morning=None, rename_error=None, scan_error=None, limit_end=None, weekly_reset=None,
-                  weekly_used=1):
+                  weekly_used=1, left_queued=()):
         """Run one recurring check, set up every minutes, with chats stuck since stopped and a used-up limit
         resetting at resets; allowed is the answer, or the answers in turn, to whether the limits allow use.
         A wait ends at sent, with the chats in after_wait (default: the same) still stuck. Chats are named by
         their id, or given as (id, title); if given, reading them fails with scan_error and renaming one with
-        rename_error, and self.renames records the new names.
+        rename_error, and self.renames records the new names. Following leaves the chats in left_queued queued.
         Return the chats it resumed, what it printed, and the state it saved."""
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -1076,7 +1076,8 @@ class CodexResumeTests(unittest.TestCase):
                 return None
             if not outcome:
                 raise codex_resume.NotQueuedError("Could not queue the message, so nothing was sent: rejected")
-            return {"chat": chat}
+            return {"chat": chat, "item": "q", "path": None, "offset": 0,
+                    "queued_at": datetime.fromisoformat(sent or now)}
 
         def stuck(moment, since):
             # As the real one does, stops before a chat's last resume do not count.
@@ -1106,7 +1107,8 @@ class CodexResumeTests(unittest.TestCase):
               patch.object(codex_resume, "wait_until_scheduled_time") as wait,
               patch.object(codex_resume, "local_now", return_value=datetime.fromisoformat(sent or now)),
               patch.object(codex_resume, "queue_message", side_effect=resume),
-              patch.object(codex_resume, "watch_queued") as watch,
+              patch.object(codex_resume, "watch_queued", side_effect=lambda entries, left=None: left.extend(
+                  entry for entry in entries if entry["chat"]["id"] in left_queued)) as watch,
               patch.object(codex_resume, "app_server_request", side_effect=rename),
               patch.object(codex_resume, "log_stamp", return_value="[stamp] "),
               redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
@@ -1767,6 +1769,55 @@ class CodexResumeTests(unittest.TestCase):
                                             datetime.fromisoformat("2026-10-21T07:00:00+02:00"), [], None, **forecast)
         self.assertEqual(planned, {"a": datetime.fromisoformat("2026-10-21T07:17:00+02:00")})
 
+    def test_a_weekly_limit_reset_early_lifts_the_morning_hold_at_once(self):
+        night = {"morning": "09:00", "stopped": "2026-10-21T01:00:00+02:00"}
+        _, _, state = self.recurring(["a"], now="2026-10-21T02:00:00+02:00", allowed=False,
+                                     weekly_reset="2026-10-25T12:00:00+02:00", weekly_used=100, **night)
+        self.assertEqual(state["weekly_reset"], "2026-10-25T12:01:00+02:00")
+        # Reset for everyone days early, after the night's late window began, so the hold would last until 09.00.
+        resumed, _, state = self.recurring(["a"], state=state, now="2026-10-21T05:30:00+02:00",
+                                           weekly_reset="2026-10-28T05:20:00+02:00", weekly_used=0, **night)
+        self.assertEqual((resumed, state["weekly_reset"]), (["a"], "2026-10-21T05:30:00+02:00"))
+
+    def test_a_weekly_reset_at_night_starts_the_meter_with_a_full_window_at_once(self):
+        night = {"morning": "09:00", "stopped": "2026-10-21T01:00:00+02:00"}
+        chats = ["a", "b", "c", "d"]
+        _, _, state = self.recurring(chats, now="2026-10-21T04:30:00+02:00", allowed=False,
+                                     weekly_reset="2026-10-21T05:10:00+02:00", weekly_used=100, **night)
+        resumed, _, state = self.recurring(chats, state=state, now="2026-10-21T05:30:00+02:00",
+                                           weekly_reset="2026-10-28T05:10:00+02:00", weekly_used=0, **night)
+        self.assertEqual((resumed, state["held"]), (["a", "b", "c"], []))
+        # The morning starts no window, so the next waits for the starter's window to end.
+        resumed, _, state = self.recurring(chats, state=state, now="2026-10-21T09:00:00+02:00",
+                                           weekly_reset="2026-10-28T05:10:00+02:00", weekly_used=0, **night)
+        self.assertEqual(resumed, [])
+        resumed, _, state = self.recurring(chats, state=state, now="2026-10-21T10:30:00+02:00",
+                                           weekly_reset="2026-10-28T05:10:00+02:00", weekly_used=0, **night)
+        self.assertEqual(resumed, ["d"])
+        # Before the late window, a full window goes too, rather than the night plan's smaller half.
+        forecast = {"morning": "09:00", "weekly_reset": datetime.fromisoformat("2026-10-21T01:11:00+02:00")}
+        planned = codex_resume.resume_times([{"id": chat, "name": chat} for chat in chats],
+                                            datetime.fromisoformat("2026-10-21T01:30:00+02:00"), [], None, **forecast)
+        self.assertEqual({chat: f"{at:%H:%M}" for chat, at in planned.items()},
+                         {"a": "01:30", "b": "01:30", "c": "01:30", "d": "09:00"})
+
+    def test_a_weekly_reset_at_night_keeps_one_chat_for_the_next_window_when_no_other_waits(self):
+        def times(*names, now, reset):
+            chats = [{"id": name, "name": name} for name in names]
+            forecast = {"morning": "09:00", "weekly_reset": datetime.fromisoformat(reset)}
+            planned = codex_resume.resume_times(chats, datetime.fromisoformat(now), [], None, **forecast)
+            return {chat: f"{at:%H:%M}" for chat, at in planned.items()}
+
+        self.assertEqual(times("a", "b", "c", now="2026-10-21T01:30:00+02:00", reset="2026-10-21T01:11:00+02:00"),
+                         {"a": "01:30", "b": "01:30", "c": "09:00"})
+        self.assertEqual(times("a", "b", "c", now="2026-10-21T05:30:00+02:00", reset="2026-10-21T05:11:00+02:00"),
+                         {"a": "05:30", "b": "05:30", "c": "10:30"})
+        self.assertEqual(times("a", "b", now="2026-10-21T05:30:00+02:00", reset="2026-10-21T05:11:00+02:00"),
+                         {"a": "05:30", "b": "10:30"})
+        # A single chat starts the new week, which comes first.
+        self.assertEqual(times("a", now="2026-10-21T05:30:00+02:00", reset="2026-10-21T05:11:00+02:00"),
+                         {"a": "05:30"})
+
     def test_resume_times_follow_tiers_windows_and_nights(self):
         def times(*names, now="2026-10-21T23:00:00+02:00"):
             chats = [{"id": name, "name": name} for name in names]
@@ -1963,7 +2014,7 @@ class CodexResumeTests(unittest.TestCase):
             "[t] 'b': Codex is replying.",
         ])
 
-    def watch(self, entries, still_queued, **patches):
+    def watch(self, entries, still_queued, left=None, **patches):
         """Run watch_queued on a fake clock that sleeping moves on; return what it printed."""
         clock = [0.0]
         with ExitStack() as stack:
@@ -1975,7 +2026,7 @@ class CodexResumeTests(unittest.TestCase):
             stack.enter_context(patch.object(codex_resume.time, "monotonic", side_effect=lambda: clock[0]))
             output = stack.enter_context(redirect_stdout(io.StringIO()))
             try:
-                codex_resume.watch_queued(entries)
+                codex_resume.watch_queued(entries, left)
             finally:
                 self.watched = output.getvalue()
 
@@ -2008,6 +2059,80 @@ class CodexResumeTests(unittest.TestCase):
         self.assertEqual([call.kwargs["announce"] for call in opened.call_args_list], [True, False, False])
         self.assertIn("The app took the message from the queue.", self.watched)
 
+    def test_watch_opens_chats_one_at_a_time_since_the_app_only_sends_in_the_chat_it_shows(self):
+        shown = []
+
+        def open_chat(chat, stamp, announce=True, retried=False):
+            shown.append(chat["id"])
+            return True
+
+        # Like the app: a queued message is only taken in the chat it shows, a round after it was opened.
+        polls = {}
+
+        def still_queued(chat, item):
+            if shown and shown[-1] == chat["id"]:
+                polls[chat["id"]] = polls.get(chat["id"], 0) + 1
+                return polls[chat["id"]] < 2
+            return True
+
+        self.watch(self.entries("a", "b", "c"), still_queued, open_chat=MagicMock(side_effect=open_chat))
+        self.assertEqual(shown, ["a", "b", "c"])
+        for name in "abc":
+            self.assertIn(f"[t] '{name}': The app took the message from the queue.", self.watched.splitlines())
+        self.assertNotIn("has not taken", self.watched)
+
+    def test_watch_gives_each_opened_chat_its_own_pickup_time_and_then_opens_the_next(self):
+        opened = MagicMock(return_value=True)
+        # 'a' is never taken; 'b' is taken once it is shown.
+        self.watch(self.entries("a", "b"), lambda chat, item: chat["id"] == "a" or opened.call_count < 2,
+                   open_chat=opened)
+        self.assertEqual([call.args[0]["id"] for call in opened.call_args_list], ["a", "b"])
+        lines = self.watched.splitlines()
+        self.assertEqual(lines[0], "[t] 'a': The app has not taken the message within 2 minutes; it stays "
+                                   "queued, and the app sends it once the chat is open.")
+        self.assertIn("[t] 'b': The app took the message from the queue.", lines)
+
+    def test_watch_leaves_chats_it_could_not_open_for_the_next_check_and_opens_those_at_once(self):
+        opened = MagicMock(return_value=False)
+        left = []
+        earlier = [{**entry, "earlier": True} for entry in self.entries("a")]
+        self.watch(earlier + self.entries("b"), lambda chat, item: True, left, open_chat=opened)
+        self.assertEqual([entry["chat"]["id"] for entry in left], ["a", "b"])
+        # The one an earlier check queued is tried at once, and the next check is said to try again.
+        self.assertEqual(opened.call_args_list[0].args[0]["id"], "a")
+        self.assertTrue(opened.call_args_list[0].kwargs["retried"])
+        lines = self.watched.splitlines()
+        self.assertEqual(lines, ["[t] 'b': The app has not taken the message within 2 minutes; it stays queued, and "
+                                 "the next check opens it unless you are using the app, and the app sends it once "
+                                 "the chat is open."])
+        # Taken meanwhile, as when you opened the chat, it is followed and not left again.
+        left = []
+        self.watch([{**entry, "earlier": True} for entry in self.entries("a")], lambda chat, item: False, left)
+        self.assertEqual((left, self.watched.splitlines()[0]),
+                         ([], "[t] 'a': The app took the message from the queue."))
+
+    def test_recurring_check_keeps_messages_left_queued_and_follows_them_at_the_next_check(self):
+        with patch.object(codex_resume, "chat_names", return_value={}):
+            _, output, state = self.recurring(["a", "b"], left_queued={"b"})
+            self.assertEqual([(record["chat"], record["marked"]) for record in state["unopened"]], [("b", True)])
+            self.assertEqual(self.renames, [("b", ">b")])
+            self.assertIn("[stamp] Chat 'b' waits to be opened; renamed it '>b'.", output)
+            # The next check follows it even with no chat stuck, so it can be opened then; still queued, it is
+            # kept without renaming it again.
+            _, _, state = self.recurring([], state=state, now="2026-10-21T10:15:00+02:00", left_queued={"b"})
+            entry = self.watch.call_args.args[0][0]
+            self.assertEqual((entry["chat"]["id"], entry["earlier"]), ("b", True))
+            self.assertEqual((len(state["unopened"]), self.renames), (1, []))
+        # Once the app takes it, the mark goes, also after a stop put ! marks before it.
+        with patch.object(codex_resume, "chat_names", return_value={"b": "!>b"}):
+            _, _, after = self.recurring([], state=state, now="2026-10-21T10:30:00+02:00")
+        self.assertEqual((after["unopened"], self.renames), ([], [("b", "!b")]))
+        # A usage window after it was queued, it is given up and loses the mark.
+        with patch.object(codex_resume, "chat_names", return_value={"b": ">b"}):
+            _, output, state = self.recurring([], state=state, now="2026-10-21T15:00:00+02:00", left_queued={"b"})
+        self.assertEqual((self.watch.call_args.args[0], state["unopened"], self.renames), ([], [], [("b", "b")]))
+        self.assertIn("'>b': The message has stayed queued for 5 hours; the check stops opening the chat", output)
+
     def test_reply_result_waits_while_the_session_log_is_missing(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(codex_resume, "chat_log", return_value=None):
             entry = {**self.entries("a")[0], "path": Path(temporary) / "compressed-meanwhile.jsonl"}
@@ -2018,11 +2143,13 @@ class CodexResumeTests(unittest.TestCase):
             return subprocess.CompletedProcess([], code, "", stderr)
 
         for in_use, results, expected in (
-            (True, [], "[t] The app has not taken the message yet and you are using it, so the chat was not "
-                       "opened yet; the app sends the message once you open the chat.\n"),
-            (False, [done()], "[t] The app has not taken the message yet; opened the chat in the background so "
+            ("Codex is frontmost, and the Mac had input 10 seconds ago", [],
+             "[t] The app has not taken the message yet and you may be using it (Codex is frontmost, and the Mac "
+             "had input 10 seconds ago), so the chat was not opened yet; the app sends the message once you open "
+             "the chat.\n"),
+            (None, [done()], "[t] The app has not taken the message yet; opened the chat in the background so "
                               "it loads it.\n"),
-            (False, [done(code=1, stderr="LSOpenURLs failed\n")],
+            (None, [done(code=1, stderr="LSOpenURLs failed\n")],
              "[t] Could not open the chat (LSOpenURLs failed); the app sends the message once you open it.\n"),
         ):
             with self.subTest(expected=expected):
@@ -2050,17 +2177,21 @@ class CodexResumeTests(unittest.TestCase):
             return lambda *command: next(value for key, value in outputs.items() if key in command)
 
         for case, fake, external, expected in (
-            ("frontmost, unlocked and used", probes(), False, True),
-            ("screen locked", probes(locked=True), False, False),
-            ("lid closed without an external display", probes(lid_closed=True), False, False),
-            ("lid closed with an external display", probes(lid_closed=True), True, True),
-            ("idle five minutes", probes(idle=300), False, False),
-            ("another app frontmost", probes(front="com.microsoft.VSCode"), False, False),
+            ("frontmost, unlocked and used", probes(), False, "Codex is frontmost, and the Mac had input 10 seconds ago"),
+            ("screen locked", probes(locked=True), False, None),
+            ("lid closed without an external display", probes(lid_closed=True), False, None),
+            ("lid closed with an external display", probes(lid_closed=True), True,
+             "Codex is frontmost, and the Mac had input 10 seconds ago"),
+            ("idle five minutes", probes(idle=300), False, None),
+            ("another app frontmost", probes(front="com.microsoft.VSCode"), False, None),
             ("another app frontmost, older format",
-             probes(front="com.microsoft.VSCode", info='"CFBundleIdentifier"="{}"\n'), False, False),
-            ("frontmost, older format", probes(info='"CFBundleIdentifier"="{}"\n'), False, True),
-            ("no frontmost app read", probes(asn=b""), False, True),
-            ("state unreadable", MagicMock(side_effect=subprocess.CalledProcessError(1, "ioreg")), False, True),
+             probes(front="com.microsoft.VSCode", info='"CFBundleIdentifier"="{}"\n'), False, None),
+            ("frontmost, older format", probes(info='"CFBundleIdentifier"="{}"\n'), False,
+             "Codex is frontmost, and the Mac had input 10 seconds ago"),
+            ("no frontmost app read", probes(asn=b""), False,
+             "the frontmost app could not be read, and the Mac had input 10 seconds ago"),
+            ("state unreadable", MagicMock(side_effect=subprocess.CalledProcessError(1, "ioreg")), False,
+             "the Mac's state could not be read: Command 'ioreg' returned non-zero exit status 1."),
         ):
             with self.subTest(case), patch.object(codex_resume, "probe", side_effect=fake), \
                     patch.object(codex_resume, "external_display", return_value=external):

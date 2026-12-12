@@ -13,9 +13,14 @@ codex://threads link, which switches the app to it; that is skipped while you
 may be using the app: a screen can show it (the lid is open or an external
 display is connected), it is frontmost, the screen is unlocked, and you used the
 Mac within five minutes. If the app has not taken the message within two
-minutes, it stays queued and the app sends it once the chat is open. The chat is
-chosen with --chat or --project; without them it is the chat on this Mac with
-the latest activity, chosen when the message is sent.
+minutes, it stays queued and the app sends it once the chat is open. Several
+chats are opened one at a time, since the app only sends in the chat it shows:
+the next once the open chat's message was taken or its two minutes are up. With
+--recurring, each later check tries again to open a chat whose message is still
+queued, for up to five hours, and logs why when it cannot; meanwhile the chat's
+title starts with >. The
+chat is chosen with --chat or --project; without them it is the chat on this Mac
+with the latest activity, chosen when the message is sent.
 
 Whether Codex is replying comes from the chat's session log in
 ~/.codex/sessions: a reply started and not ended, in a log written within 30
@@ -47,8 +52,10 @@ chat the morning holds back past a window that would otherwise take it also gets
 which never affects scheduling; the check records which chats it added ~ to and removes
 only those. Resuming a chat removes its marks, and so does no longer stopping at a limit,
 as when continued by hand. With --morning HH:MM, nights from ten hours before it split waiting
-chats between an early window and one five hours before it, unless a used-up weekly
-limit reset that night, which lifts the hold for the rest of it. When a used-up
+chats between an early window and one five hours before it. When a used-up weekly
+limit resets that night, also early, up to three chats go at once to start the new week's
+meter, in a window that takes no later chats, keeping one back for the next window when no
+other would wait. When a used-up
 limit resets before the next check, the check waits and sends a minute after
 the reset, as --reset does. When each chat was last resumed is recorded before queueing in
 ~/Library/Application Support/codex-resume/recurring.json, with the resumes and
@@ -141,6 +148,9 @@ TIER_MARKER = "!"
 # Put before the ! marks of a waiting chat the morning holds back; the check removes only those it added itself,
 # and they never affect scheduling.
 HOLD_MARKER = "~"
+# Put before the title of a chat whose queued message a recurring check could not get the app to take, while
+# later checks try to open it; removed once the app takes it or the checks stop trying.
+QUEUED_MARKER = ">"
 # With --morning, nights run this long before it; a window started this long before it ends by then, and one
 # may start up to LATE_SLACK later.
 NIGHT_LENGTH = timedelta(hours=10)
@@ -553,36 +563,43 @@ def external_display():
 
 
 def codex_in_use():
-    """Whether you may be using the Codex app: a screen can show it (the lid is open or an external display is
-    connected), it is frontmost, the screen is unlocked, and you used the Mac within OPEN_CHAT_IDLE_SECONDS.
-    When this cannot be read, it counts as in use."""
+    """Why you may be using the Codex app, or None when you are not: a screen can show it (the lid is open or an
+    external display is connected), it is frontmost, the screen is unlocked, and you used the Mac within
+    OPEN_CHAT_IDLE_SECONDS. When this cannot be read, it counts as in use."""
     try:
         users = plistlib.loads(probe("/usr/sbin/ioreg", "-n", "Root", "-d1", "-a")).get("IOConsoleUsers", [])
         if any(user.get("CGSSessionScreenIsLocked") for user in users):
-            return False
+            return None
         # With the lid closed, CoreGraphics still reports the built-in display as active, so the lid is read.
         lid = plistlib.loads(probe("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d1", "-a"))
         if any(entry.get("AppleClamshellState") for entry in lid) and not external_display():
-            return False
+            return None
         hid = plistlib.loads(probe("/usr/sbin/ioreg", "-r", "-c", "IOHIDSystem", "-d1", "-a"))
-        if min(entry["HIDIdleTime"] for entry in hid) / 1e9 >= OPEN_CHAT_IDLE_SECONDS:
-            return False
+        idle = min(entry["HIDIdleTime"] for entry in hid) / 1e9
+        if idle >= OPEN_CHAT_IDLE_SECONDS:
+            return None
         front = probe("/usr/bin/lsappinfo", "front").decode().strip()
         info = probe("/usr/bin/lsappinfo", "info", "-only", "bundleid", front).decode() if front else ""
-    except (OSError, subprocess.SubprocessError, ValueError, ExpatError, KeyError, TypeError, AttributeError):
-        return True
+    except (OSError, subprocess.SubprocessError, ValueError, ExpatError, KeyError, TypeError, AttributeError) as error:
+        return f"the Mac's state could not be read: {error or type(error).__name__}"
+    used = f"the Mac had input {idle:.0f} seconds ago"
     # macOS 27 prints bundleID="…"; older versions printed "CFBundleIdentifier"="…".
     found = re.search(r'(?:"CFBundleIdentifier"|bundleID)="([^"]*)"', info)
-    return found is None or found.group(1) == APP_BUNDLE_ID
+    if found is None:
+        return f"the frontmost app could not be read, and {used}"
+    return f"Codex is frontmost, and {used}" if found.group(1) == APP_BUNDLE_ID else None
 
 
-def open_chat(chat, stamp, announce=True):
+def open_chat(chat, stamp, announce=True, retried=False):
     """Open the chat in the background, so the app loads it and sends its queued message, unless you may be
-    using the app, since opening switches it to the chat. Returns whether it opened; announce logs why not."""
-    if codex_in_use():
+    using the app, since opening switches it to the chat. Returns whether it opened; announce logs why not, and
+    retried says the next recurring check tries again."""
+    reason = codex_in_use()
+    if reason is not None:
+        later = "the next check tries again, and " if retried else ""
         if announce:
-            print(f"{stamp()}The app has not taken the message yet and you are using it, so the chat was not "
-                  "opened yet; the app sends the message once you open the chat.", flush=True)
+            print(f"{stamp()}The app has not taken the message yet and you may be using it ({reason}), so the "
+                  f"chat was not opened yet; {later}the app sends the message once you open the chat.", flush=True)
         return False
     try:
         result = subprocess.run(["/usr/bin/open", "-g", f"codex://threads/{chat['id']}"],
@@ -642,17 +659,23 @@ def queue_message(chat, message, stamp):
     return {"chat": chat, "item": item, "path": path, "offset": offset, "queued_at": queued_at, "stamp": stamp}
 
 
-def watch_queued(entries):
+def watch_queued(entries, left=None):
     """Follow queued messages together: open a chat whose message the app leaves queued, log when the app takes
-    each, and then how its reply has ended so far. With several, each line names its chat. A chat whose queue
-    cannot be read until the deadline is raised as unknown after the others are followed."""
+    each, and then how its reply has ended so far. With several, or one queued at an earlier check, each line
+    names its chat. A chat whose queue cannot be read until the deadline is raised as unknown after the others
+    are followed. With left, the messages still queued at the deadline are added to it for the next recurring
+    check to open; those queued at an earlier check can be opened at once."""
     def stamp(entry):
-        prefix = f"{chat_label(entry['chat'])}: " if len(entries) > 1 else ""
+        prefix = f"{chat_label(entry['chat'])}: " if len(entries) > 1 or entry.get("earlier") else ""
         return lambda: entry["stamp"]() + prefix
 
     started = time.monotonic()
     waiting, replies, unknown = list(entries), [], []
+    # The app only sends to a chat it shows, so chats are opened one at a time: the next once the app has
+    # taken the open chat's message or its wait has run out. Chats waiting their turn do not time out.
+    opening = None
     while waiting or replies:
+        blocked = False
         for entry in list(waiting):
             try:
                 queued = still_queued(entry["chat"], entry["item"])
@@ -660,25 +683,44 @@ def watch_queued(entries):
             except RuntimeError as error:
                 # Retried on the next round, as the app server may answer then.
                 queued, entry["error"] = True, error
-            waited = time.monotonic() - started
+            now = time.monotonic()
+            if (queued and opening is None and not blocked and not entry.get("opened")
+                    and now - started >= (0 if entry.get("earlier") else QUEUE_OPEN_CHAT_SECONDS)):
+                # Tried again each round, as you may stop using the app before the deadline; why it was not
+                # opened is logged once.
+                entry["opened"] = open_chat(entry["chat"], stamp(entry), announce=not entry.get("tried"),
+                                            retried=left is not None)
+                entry["tried"] = True
+                if entry["opened"]:
+                    # An opened chat gets the time the app would have had after opening it on its own.
+                    entry["since"], opening = now - QUEUE_OPEN_CHAT_SECONDS, entry
+                else:
+                    blocked = True
+            waited = now - entry.get("since", started)
             if not queued:
                 print(f"{stamp(entry)()}The app took the message from the queue.", flush=True)
                 waiting.remove(entry)
                 replies.append({**entry, "taken": time.monotonic()})
-            elif waited >= QUEUE_PICKUP_SECONDS:
+                if entry is opening:
+                    opening = None
+            elif waited >= QUEUE_PICKUP_SECONDS and (opening is None or opening is entry):
                 waiting.remove(entry)
+                opening = None
                 if entry["error"] is not None:
                     unknown.append(f"A message was queued in chat {chat_label(entry['chat'])}, but whether the app "
                                    f"took it is unknown: {entry['error']} Check the chat before retrying.")
                 else:
-                    print(f"{stamp(entry)()}The app has not taken the message within "
-                          f"{QUEUE_PICKUP_SECONDS // 60} minutes; it stays queued, and the app sends it once the "
-                          "chat is open.", flush=True)
-            elif not entry.get("opened") and waited >= QUEUE_OPEN_CHAT_SECONDS:
-                # Tried again each round, as you may stop using the app before the deadline; why it was not
-                # opened is logged once.
-                entry["opened"] = open_chat(entry["chat"], stamp(entry), announce=not entry.get("tried"))
-                entry["tried"] = True
+                    if left is not None:
+                        left.append(entry)
+                    later = "the next check opens it unless you are using the app, and " if left is not None else ""
+                    if not (entry.get("earlier") and not entry.get("opened")):
+                        print(f"{stamp(entry)()}The app has not taken the message within "
+                              f"{QUEUE_PICKUP_SECONDS // 60} minutes; it stays queued, and {later}the app sends it once "
+                              "the chat is open.", flush=True)
+                    elif not entry.get("tried"):
+                        # One that could not be opened was explained when it was tried.
+                        print(f"{stamp(entry)()}The message is still queued, and the chat was not opened while "
+                              f"another waited; {later}the app sends it once the chat is open.", flush=True)
         for entry in list(replies):
             result = reply_result(entry)
             if result is None and time.monotonic() - entry["taken"] < REPLY_RESULT_SECONDS:
@@ -1017,24 +1059,24 @@ def five_hour_reset(windows):
     raise RuntimeError("Codex reported no 5-hour usage window; cannot plan automatic resumes.")
 
 
-def used_up_weekly_reset(windows, recorded=None):
+def used_up_weekly_reset(windows, recorded=None, now=None):
     """A minute after a used-up weekly limit resets: from the limits while it is used up, else as recorded,
-    since once it resets the limits no longer show it was used up."""
+    since once it resets the limits no longer show it was used up. A recorded reset still ahead of now that the
+    limits no longer show used up was reset early, as OpenAI sometimes does for everyone, so it is now."""
     for window in windows:
         if window["minutes"] == WEEKLY_MINUTES and window["used"] >= 100:
             return window["resets"] + timedelta(seconds=RESET_MARGIN_SECONDS)
+    if recorded is not None and now is not None and recorded > now:
+        return now
     return recorded
 
 
-def plan_morning(morning, now, weekly_reset):
-    """The morning to plan around at now: none once a used-up weekly limit has reset during the current night,
-    so the new week's allowance is used straight away."""
-    if morning is None or weekly_reset is None:
-        return morning
-    end = next_occurrence(morning, now)
-    if end - NIGHT_LENGTH <= weekly_reset <= now < end:
-        return None
-    return morning
+def weekly_starter(now, sends, morning, weekly_reset):
+    """Whether a used-up weekly limit reset during the current night and nothing was sent since, so chats go at
+    once to start the new week's meter."""
+    end = night_end(now, morning)
+    return (end is not None and weekly_reset is not None and end - NIGHT_LENGTH <= weekly_reset <= now
+            and not any(at >= weekly_reset for at in sends))
 
 
 def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end=None, weekly_reset=None):
@@ -1046,11 +1088,12 @@ def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end
     slots together. Without a reported future reset, forecasts assume five hours from the first resume.
     At night, a single waiting chat waits for the window that ends
     at morning; two or more are split between an early window, which takes no later chats, and that one, which may
-    start up to an hour late.
+    start up to an hour late. Once a used-up weekly limit resets at night outside the late window, the lowest
+    tier goes at once in an early window, up to three, to start the new week's meter; when that would leave no chat
+    waiting, one of two or more is kept back to start the next window.
     """
     window = align_limit_window(window, limit_end, now)
     active = window_active(window, now)
-    morning = plan_morning(morning, now, weekly_reset)
     start = limit_end - RECURRING_PERIOD if limit_end is not None and limit_end > now else None
     if active:
         start = window["start"] if start is None else min(start, window["start"])
@@ -1071,14 +1114,17 @@ def plan_resumes(chats, now, sends, window, morning=None, passed=None, limit_end
     end = night_end(now, morning)
     if end is not None:
         late = end - RECURRING_PERIOD
-        if now > late + LATE_SLACK:
-            return [], window
-        if now < late:
-            if len(chats) < 2:
-                return [], window
+        if not late <= now <= late + LATE_SLACK:
             early = True
+            # A new week's allowance is used at once, with as many as the window takes.
+            if weekly_starter(now, sends, morning, weekly_reset):
+                # Keep one back to start the next window when no other chat would wait for it.
+                if 1 < len(chats) <= min(room, len(lowest)):
+                    lowest = lowest[:len(chats) - 1]
+            elif now > late or len(chats) < 2:
+                return [], window
             # With one tier waiting, the late window gets the larger half.
-            if len(lowest) == len(chats):
+            elif len(lowest) == len(chats):
                 lowest = lowest[:len(chats) // 2]
     window = {"start": now, "tier": tier, "early": early}
     if limit_end is not None and limit_end > now:
@@ -1199,7 +1245,7 @@ def stuck_overview(now, resumed, sends, window=None, morning=None, passed=None, 
     if waiting:
         windows = usage_limits()
         limit_end = five_hour_reset(windows)
-        weekly_reset = used_up_weekly_reset(windows, weekly_reset)
+        weekly_reset = used_up_weekly_reset(windows, weekly_reset, now)
         window = align_limit_window(window, limit_end, now)
         blocked = any(item["used"] >= 100 for item in windows)
         chosen, _ = plan_resumes(waiting, now, sends, window, morning, passed, limit_end, weekly_reset)
@@ -1298,7 +1344,8 @@ def load_recurring_state():
     try:
         state = json.loads(RECURRING_STATE_PATH.read_text())
     except FileNotFoundError:
-        return {"resumed": {}, "sends": [], "window": None, "passed": {}, "tiers": {}, "unattended": {}, "held": []}
+        return {"resumed": {}, "sends": [], "window": None, "passed": {}, "tiers": {}, "unattended": {}, "held": [],
+                "unopened": []}
     except (OSError, ValueError) as error:
         raise RuntimeError(f"cannot read {RECURRING_STATE_PATH} ({error}); fix or delete it") from None
     try:
@@ -1327,11 +1374,21 @@ def load_recurring_state():
             if not isinstance(activity, list) or len(activity) != 4 or any(type(part) is not str for part in activity):
                 raise ValueError("a chat activity record is invalid")
             unattended[chat] = {"activity": activity, "since": datetime.fromisoformat(clock["since"])}
+        unopened = []
+        for record in state.get("unopened", []):
+            if (any(type(record[key]) is not str for key in ("chat", "item"))
+                    or any(record.get(key) is not None and type(record[key]) is not str
+                           for key in ("name", "cwd", "path"))
+                    or type(record["offset"]) is not int or record["offset"] < 0
+                    or type(record.get("marked", False)) is not bool):
+                raise ValueError("a message left queued is invalid")
+            unopened.append({**record, "queued_at": datetime.fromisoformat(record["queued_at"])})
         checked = datetime.fromisoformat(state["checked"]) if state.get("checked") is not None else None
         weekly_reset = (datetime.fromisoformat(state["weekly_reset"]) if state.get("weekly_reset") is not None
                         else None)
         if any(at.tzinfo is None for at in [*resumed.values(), *sends, *passed.values(),
                                             *[clock["since"] for clock in unattended.values()],
+                                            *[record["queued_at"] for record in unopened],
                                             *([checked] if checked else []),
                                             *([weekly_reset] if weekly_reset else []),
                                             *([window["start"]] if window else []),
@@ -1340,7 +1397,7 @@ def load_recurring_state():
     except (KeyError, AttributeError, TypeError, ValueError) as error:
         raise RuntimeError(f"unexpected contents in {RECURRING_STATE_PATH} ({error}); fix or delete it") from None
     return {**state, "resumed": resumed, "sends": sends, "window": window, "passed": passed, "tiers": tiers,
-            "unattended": unattended, "held": held, "weekly_reset": weekly_reset}
+            "unattended": unattended, "held": held, "weekly_reset": weekly_reset, "unopened": unopened}
 
 
 def save_recurring_state(state):
@@ -1354,9 +1411,64 @@ def save_recurring_state(state):
          "passed": {chat: at.isoformat() for chat, at in state.get("passed", {}).items()},
          "held": sorted(state.get("held", [])),
          "weekly_reset": state.get("weekly_reset") and state["weekly_reset"].isoformat(),
+         "unopened": [{**record, "queued_at": record["queued_at"].isoformat()}
+                      for record in state.get("unopened", [])],
          "unattended": {chat: {**clock, "since": clock["since"].isoformat()}
                         for chat, clock in state.get("unattended", {}).items()}}, indent=1))
     temporary.replace(RECURRING_STATE_PATH)
+
+
+def unopened_record(entry):
+    """What the next check needs to open a chat whose message a check left queued and follow its reply."""
+    chat = entry["chat"]
+    return {"chat": chat["id"], "name": chat["name"], "cwd": chat.get("cwd"), "item": entry["item"],
+            "path": entry["path"] and str(entry["path"]), "offset": entry["offset"], "queued_at": entry["queued_at"],
+            "marked": bool(entry.get("marked"))}
+
+
+def unopened_entries(records, now):
+    """The messages earlier checks left queued, for watch_queued to open the chats of at once, and those given
+    up, queued a usage window ago."""
+    entries, dropped = [], []
+    for record in records:
+        chat = {"id": record["chat"], "name": record["name"], "cwd": record.get("cwd")}
+        entry = {"chat": chat, "item": record["item"], "path": record["path"] and Path(record["path"]),
+                 "offset": record["offset"], "queued_at": record["queued_at"], "stamp": log_stamp,
+                 "earlier": True, "marked": record.get("marked", False)}
+        if now - record["queued_at"] >= RECURRING_PERIOD:
+            print(f"{log_stamp()}{chat_label(chat)}: The message has stayed queued for "
+                  f"{RECURRING_PERIOD.total_seconds() / 3600:.0f} hours; the check stops opening the chat, and the "
+                  "app sends it once you open it.", flush=True)
+            dropped.append(entry)
+        else:
+            entries.append(entry)
+    return entries, dropped
+
+
+def mark_unopened(entries, left):
+    """Put > before the titles of the chats in left, whose messages stay queued for the next check to open, and
+    remove it from the other entries' titles once the app took their message or the checks stopped trying."""
+    kept = {id(entry) for entry in left}
+    changing = [entry for entry in entries if (id(entry) in kept) != bool(entry.get("marked"))]
+    names = chat_names() if changing else {}
+    for entry in changing:
+        chat = entry["chat"]
+        current = " ".join((names.get(chat["id"]) or chat["name"] or "").split())
+        chat = {**chat, "name": current}
+        entry["chat"] = chat
+        if id(entry) in kept:
+            name, reason = QUEUED_MARKER + current, "waits to be opened"
+        else:
+            # ! and ~ marks may have been put before it since, as when the chat stopped again.
+            hold, marks, rest = title_parts(current)
+            name = hold + marks + rest[len(QUEUED_MARKER):] if rest.startswith(QUEUED_MARKER) else current
+            reason = "no longer waits to be opened"
+        if name != current:
+            if not rename_chat(chat, name, "update the marks on"):
+                continue
+            print(f"{log_stamp()}Chat {chat_label(chat)} {reason}; renamed it {chat_label({**chat, 'name': name})}.",
+                  flush=True)
+        entry["chat"], entry["marked"] = {**chat, "name": name}, id(entry) in kept
 
 
 def local_now():
@@ -1470,13 +1582,13 @@ def pass_waiting_chats(state, waiting, chosen, now, forecast=None):
     state["tiers"] = tiers
 
 
-def limits_forecast(windows, morning, weekly_reset=None):
+def limits_forecast(windows, morning, weekly_reset=None, now=None):
     """What the forecast of the next windows needs from the usage limits: the 5-hour reset, while a limit is
     used up, when it resets, and when a used-up weekly limit resets, recorded as weekly_reset once it has."""
     used_up = any(window["used"] >= 100 for window in windows)
     return {"morning": morning, "limit_end": five_hour_reset(windows),
             "start": reset_time(windows) if used_up else None,
-            "weekly_reset": used_up_weekly_reset(windows, weekly_reset)}
+            "weekly_reset": used_up_weekly_reset(windows, weekly_reset, now)}
 
 
 def check_stuck_chats(now, morning=None):
@@ -1488,7 +1600,10 @@ def check_stuck_chats(now, morning=None):
     # The chats waiting at the last check, so those no longer stuck at all lose their marks.
     previously_waiting = set(state["tiers"])
     # None until the chats are read, so a failed read does not forget which windows passed them by.
-    waiting, chats, expired_tiers, queued, forecast = None, [], {}, [], None
+    waiting, chats, expired_tiers, forecast = None, [], {}, None
+    # Messages earlier checks left queued are followed with this check's, and those still queued then are kept.
+    queued, dropped = unopened_entries(state["unopened"], now)
+    left, followed = [], list(dropped)
     try:
         resume_retries(state, now, queued)
         waiting = with_chat_tiers(stuck_chats(now, resumed), state["passed"], state["tiers"])
@@ -1497,7 +1612,7 @@ def check_stuck_chats(now, morning=None):
         if not waiting:
             state["unattended"] = {}
             return
-        forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"))
+        forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"), now)
         state["weekly_reset"] = forecast["weekly_reset"]
         limit_end = forecast["limit_end"]
         previous_window = align_limit_window(previous_window, limit_end, now)
@@ -1517,7 +1632,8 @@ def check_stuck_chats(now, morning=None):
             print(f"{log_stamp()}{len(chats) or len(waiting)} chat(s) stopped at a usage limit; waiting until "
                   f"{format_time(resets)}, a minute after it resets.", flush=True)
             # Chats resumed after a temporary error are followed now rather than after the wait.
-            watch_queued(queued)
+            watch_queued(queued, left)
+            followed += queued
             queued.clear()
             wait_until_scheduled_time(resets.isoformat())
             # The wait can run late, as when the Mac slept, and chats can be resumed meanwhile.
@@ -1527,7 +1643,7 @@ def check_stuck_chats(now, morning=None):
             state["tiers"] = remember_chat_tiers(waiting)
             # A failed read leaves the ~ marks alone rather than forecasting from the limits before the wait.
             forecast = None
-            forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"))
+            forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"), now)
             state["weekly_reset"] = forecast["weekly_reset"]
             limit_end = forecast["limit_end"]
             previous_window = align_limit_window(previous_window, limit_end, now)
@@ -1585,7 +1701,12 @@ def check_stuck_chats(now, morning=None):
             release_chats(state["held"], {chat["id"] for chat in waiting}, previously_waiting - stuck)
         save_recurring_state(state)
         # Also after a failure, as the chats queued before it still need opening if the app leaves them queued.
-        watch_queued(queued)
+        try:
+            watch_queued(queued, left)
+        finally:
+            mark_unopened(followed + queued, left)
+            state["unopened"] = [unopened_record(entry) for entry in left]
+            save_recurring_state(state)
 
 
 def launchctl(*arguments):
