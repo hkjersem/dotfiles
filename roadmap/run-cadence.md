@@ -39,6 +39,10 @@ JSON flag gives agents the same answer.
 - Commands: each registry entry gets a scope (`machine`, `repo` or none, for
   one-offs) and a suggested interval, for example `dotfiles-update` weekly on
   the machine and `prune-branches` or `audit-repo` monthly per repository.
+  Other machine candidates: `clean-caches`, `clean-agents` (older Copilot
+  packages, and chats with `--older-than 30d`), `clean-docker`, and later
+  `clean-privacy` and `clean-mac`. Another repository candidate:
+  `wipe-clean --older-than`.
 - Recording: a successful, non-dry run appends to a machine-local log keyed
   by command and, for repo-scoped commands, the repository's top-level path.
 - Skills: repo-authored and third-party skills can have a cadence too, and
@@ -57,6 +61,8 @@ JSON flag gives agents the same answer.
   them; nothing scans `~/Developer`. (agreed)
 - 2026-12-13: The default view shows the current context (this Mac, plus the
   current repository); a flag shows every recorded repository. (agreed)
+- 2026-12-14: For cleanup commands that confirm, a run that finds nothing to
+  clean counts; declining the confirmation does not. (agreed)
 - 2026-12-13: Skills record automatically through agent hooks rather than by
   asking each skill to call a dotfiles command, since repo-authored skills
   must not depend on this repository. Copilot's `postToolUse` hook receives
@@ -80,6 +86,8 @@ JSON flag gives agents the same answer.
 
 - [ ] Running a repo-scoped command successfully in a repository adds that
   repository; a dry run or a failed run adds nothing.
+- [ ] A cleanup run that finds nothing to clean is recorded; one where the
+  confirmation is declined is not.
 - [ ] Inside a repository, the default view lists due machine and
   repository items with last run dates; outside one, only machine items.
 - [ ] The all view lists the Mac and every recorded repository; JSON output

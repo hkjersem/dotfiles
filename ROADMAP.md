@@ -33,7 +33,7 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 
 ## Now
 
-_Nothing in progress._
+- [Review older agent conversations](roadmap/agent-conversation-cleanup.md) · active · investigation · Review and confirmed cleanup implemented (Copilot delete with Trash copy, Codex archive, Claude native setting); real runs done, awaiting the owner's acceptance. Claude app stores are not yet inventoried. · **blocked:** Claude desktop and account histories need a safe metadata-only source.
 
 ## Next
 
@@ -47,7 +47,10 @@ _Nothing in progress._
 
 ## Later
 
+- [Agent chat search](roadmap/agent-chat-search.md) · idea · Read-only search of Copilot, Claude Code and Codex chat text, with snippets and filters by agent, project and age.
 - [agent-resume for Codex and Claude Code](roadmap/agent-resume.md) · idea · One agent-resume command that resumes stopped Codex and Claude Code sessions, replacing codex-resume.
+- [clean-privacy](roadmap/clean-privacy.md) · idea · Replace the legacy clearlogs alias with a previewed, confirmed cleanup of download history, CLI histories, Quick Look cache and the clipboard.
+- [Explore clean_mac storage inspection](roadmap/clean-mac.md) · idea · investigation · Design a simplified terminal disk-space explorer and review usual Mac storage hotspots before offering cleanup.
 - [Shell history sync between Macs](roadmap/shell-history-sync.md) · idea · investigation · Merge zsh history between my Macs on demand over the local network, with no cloud service.
 - [Test whether instruction rules still change behaviour](roadmap/instruction-rule-testing.md) · planned · investigation · Measure, with and without each rule, whether agent instructions still change what agents do, so unneeded rules can go. · when: the doc-sync skill and the agents-md-repair changes are committed
 - [Verify the Node 26 LTS switch](roadmap/node-26-lts-switch.md) · planned · investigation · Check that the first dotfiles-update after Node 26 becomes LTS installs it cleanly with corepack, globals and package managers working. · when: Node 26 becomes LTS (planned 2026-10-28) and dotfiles-update has run
