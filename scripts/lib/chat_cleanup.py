@@ -165,6 +165,8 @@ def show_plan(provider, selected, kept, verbose):
         output.table_header("%5s  %s", "Chats", "Reason")
         for reason, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
             print("  " + "%5s  %s" % (count, reason))
+        if sum(counts.values()) > len(kept):
+            output.note("A chat kept for several reasons is counted under each.", indent=2)
         if verbose:
             for chat in kept:
                 output.note(f"{chat.session}  {display(chat.title or '(title unavailable)')}: "

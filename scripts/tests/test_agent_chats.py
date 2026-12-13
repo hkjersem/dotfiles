@@ -191,6 +191,30 @@ class ChatReviewTests(unittest.TestCase):
         self.assertIn("Matching: 1 dated; unknown: 2 (not age-filtered); discovered: 5.", text)
         self.assertEqual(self.snapshot(), before)
 
+    def test_project_filters_select_folders_and_build_matching_verbose_command(self):
+        old = datetime.fromtimestamp(NOW - 60 * DAY, timezone.utc).isoformat()
+        self.copilot([
+            ("root", "/project", "Root title", old),
+            ("nested", "/project/app", "Nested title", old),
+            ("skipped", "/project/vendor", "Vendor title", old),
+            ("sibling", "/projects", "Sibling title", old),
+            ("folderless", "", "Folderless title", old),
+        ])
+        code, text, error = self.invoke("--chats", "--agent", "copilot", "--project", "/project",
+                                        "--exclude-project", "/project/vendor")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("project: /project and below │ excluding: /project/vendor and below", text)
+        for title in ("Root title", "Nested title"):
+            self.assertIn(title, text)
+        for title in ("Vendor title", "Sibling title", "Folderless title"):
+            self.assertNotIn(title, text)
+        code, text, _ = self.invoke_mode("--chats", "--agent", "copilot", "--project", "/project", "--exact")
+        self.assertEqual(code, 0)
+        self.assertIn("--project /project --exact", text)
+        code, text, _ = self.invoke("--chats", "--agent", "copilot", "--project", "/project", "--exact")
+        self.assertIn("Root title", text)
+        self.assertNotIn("Nested title", text)
+
     def test_workspace_metadata_adds_unindexed_chats_and_uses_newer_date(self):
         self.copilot([("indexed", "/old-path", "Old summary", "2026-01-01 00:00:00")])
         for session in ("indexed", "unindexed"):

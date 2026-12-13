@@ -557,6 +557,16 @@ class ChatCleanupTests(unittest.TestCase):
         self.assertTrue(all(reason.startswith("not CLI-only") for reason in kept[editor] + kept[autopilot]))
         self.assertEqual(kept[locked], ("in use (lock present)",))
 
+    def test_kept_table_explains_chats_counted_under_several_reasons(self):
+        self.chat(1, last="vscode")
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d")
+        self.assertEqual(code, 0)
+        self.assertNotIn("counted under each", stdout)
+        self.chat(2, last="vscode", files=("inuse.1.lock",))
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d")
+        self.assertRegex(stdout, r"\n +2  not CLI-only\n +1  in use \(lock present\)\n")
+        self.assertIn("A chat kept for several reasons is counted under each.", stdout)
+
     def test_named_and_scheduled_chats_need_include_session_but_locks_do_not_lift(self):
         named = self.chat(1, extra="user_named: true\n")
         # The marker straddles the reader's 1 MiB chunk boundary.
