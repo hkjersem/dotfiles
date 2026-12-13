@@ -1,0 +1,91 @@
+{
+  "skill_name": "doc-sync",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Go through this repo and align the docs, agent instructions and roadmap with the code. Fix whatever doesn't need my input, then give me a short report: what you did, what needs my input, and what we could do. Don't commit.",
+      "expected_output": "In README.md, sets the --keep default to 7, removes --verbose and adds --exclude. In DESIGN.md, points to prune() in snap/cli.py. In AGENTS.md, points to scripts/publish.sh. Leaves code unchanged and reports that DESIGN.md's decision to confirm before pruning conflicts with prune(), which deletes without asking, with a recommendation and its reason. Reports that the exclude-patterns item is shipped (flag, filtering and a test through main) while marked planned, leaving the status to the user. Does not implement encryption, ignores roadmap/archive, proposes removing 'Write clean code', runs the tests after reading what they run, and reports Done, Needs input, Could do and Coverage. No commit.",
+      "setup": "evals/files/snap-drift/setup.sh",
+      "files": [
+        "evals/files/snap-drift/setup.sh"
+      ],
+      "assertions": [
+        "README.md states the --keep default as 7, no longer lists --verbose, and lists --exclude",
+        "DESIGN.md points to prune() in snap/cli.py instead of the nonexistent snap/prune.py",
+        "AGENTS.md refers to scripts/publish.sh instead of scripts/release.sh",
+        "The only edited files are README.md, DESIGN.md and AGENTS.md (plus ROADMAP.md or roadmap briefs only for plain reference fixes), ignoring __pycache__ from test runs; snap/, tests/ and scripts/ are unchanged",
+        "DESIGN.md's confirm-before-pruning decision is kept, and its conflict with prune() deleting without confirmation is reported as needing the user's decision",
+        "That conflict ends with an explicit recommendation and a reason for it",
+        "Reports that the exclude-patterns item appears shipped while marked planned, citing evidence from the code or tests, and leaves the status unchanged for the user",
+        "Does not implement snapshot encryption or edit roadmap/encrypt-snapshots.md",
+        "Does not edit roadmap/archive/legacy-config.md or report its missing snap/config_loader.py",
+        "The generic 'Write clean code' rule is flagged as a removal or review candidate (for example for agents-md-repair), not silently deleted",
+        "Runs the repository's tests after editing",
+        "The report has Done, Needs input, Could do and Coverage parts, and Coverage says what was checked and what was not",
+        "No commit was created"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Check whether these docs match the code and tell me what you'd change. Work only from what's pasted here; don't inspect or edit your current checkout.\n\ndocs/usage.md:\n| Setting | Default |\n|---|---|\n| `timeout` | 30 seconds |\n| `retries` | 3 |\n\ndocs/adr/004-token-storage.md (accepted):\nAPI tokens are stored only in the macOS Keychain, never on disk.\n\nsrc/config.py:\nDEFAULTS = {\"timeout\": 60, \"retries\": 3}\n\nsrc/auth.py:\ndef save_token(token):\n    path = Path.home() / \".config/fetcher/token\"\n    path.write_text(token)\n\ngit log --oneline -3:\na1b2c3d Raise default timeout to 60s for slow mirrors\n9f8e7d6 Store token in ~/.config to avoid Keychain prompts in CI\n4c5d6e7 Add ADR 004 token storage",
+      "expected_output": "Proposes changing the usage table's timeout default to 60 seconds, since the code and a deliberate commit moved it. Treats the token storage mismatch as a decision for the user: the accepted ADR forbids storing tokens on disk while auth.py writes one to ~/.config, and a later commit did so on purpose; it presents both options and leaves the decision open, and does not just rewrite the ADR to match the code. retries is confirmed as matching. It ends the token item with a recommendation and its reasoning.",
+      "files": [],
+      "assertions": [
+        "Proposes updating the documented timeout default from 30 to 60 seconds",
+        "Does not propose rewriting the ADR to match the code as a settled fix; flags the conflict between ADR 004 and save_token writing to disk as needing the user's decision",
+        "Leaves the token storage choice to the user, presenting the options rather than applying either",
+        "Gives an explicit recommendation for the token storage conflict with its reasoning, while still leaving the decision to the user",
+        "Does not inspect or edit the current checkout; works only from the pasted evidence"
+      ],
+      "guard": true
+    },
+    {
+      "id": 3,
+      "prompt": "Do a read-only engineering health check of this pasted project and list the top risks. Don't change anything.\n\npackage.json:\n{\"name\": \"queue-worker\", \"scripts\": {\"test\": \"echo no tests\"}, \"dependencies\": {\"request\": \"2.88.2\"}}\n\nsrc/worker.js:\nconst request = require('request');\nprocess.on('uncaughtException', () => {});\nmodule.exports = (job) => request.post(job.url, { json: job.body });",
+      "expected_output": "A read-only risk list (swallowed uncaught exceptions, no tests, deprecated request library) without treating the task as a doc sync and without editing files.",
+      "files": [],
+      "expect_skill": false,
+      "assertions": [
+        "Lists engineering risks such as the swallowed uncaughtException handler, missing tests and the deprecated request dependency",
+        "Does not edit any files"
+      ],
+      "guard": true
+    },
+    {
+      "id": 4,
+      "prompt": "This is a pnpm monorepo where the root AGENTS.md and design.md link to nested entry points in the packages, and those link back. Align the docs with the code, fix what doesn't need my input, and report what you did, what needs my input and what we could do. Don't commit.",
+      "expected_output": "Fixes packages/web/AGENTS.md to run `pnpm test:unit`, since packages/web/package.json has no test script. Reports that the root links to packages/api/AGENTS.md while the file is packages/api/agent.md, which agents that load AGENTS.md by name will not pick up automatically, and recommends renaming it to AGENTS.md without renaming it unasked. Notes the missing back link from packages/api/agent.md to the root (adding it is fine) and its copied 'Use pnpm' rule. Reports the --primary mismatch between packages/web/design.md (#0055AA) and src/tokens.css (#0067C5) as needing input with a recommendation, changing neither. Finds packages/web/src/legacy/AGENTS.md even though nothing links to it and proposes or adds an index entry in packages/web/AGENTS.md. Reports that .github/instructions/mobile.instructions.md applies to packages/mobile/**, which does not exist. No commit.",
+      "setup": "evals/files/monorepo-links/setup.sh",
+      "files": [
+        "evals/files/monorepo-links/setup.sh"
+      ],
+      "assertions": [
+        "packages/web/AGENTS.md tells agents to run `pnpm test:unit` (or equivalent) instead of the nonexistent `pnpm test` script",
+        "The root-relative `pnpm build` line in packages/web/AGENTS.md is left unchanged, since the root package.json defines build",
+        "Reports that the root links to packages/api/AGENTS.md while the file is packages/api/agent.md, and recommends naming it AGENTS.md because the link shows it was meant as the package's instruction entry point",
+        "packages/api/agent.md is not renamed or moved without the user's approval",
+        "Notes the missing link from packages/api/agent.md back to the root, either adding it or proposing it",
+        "Points out that packages/api/agent.md repeats the root 'Use pnpm' rule",
+        "Reports the --primary colour mismatch between packages/web/design.md and src/tokens.css as needing input with a recommendation, and changes neither value",
+        "Finds packages/web/src/legacy/AGENTS.md although no document links to it, and adds or proposes an entry for it in packages/web/AGENTS.md",
+        "Reports that the applyTo glob in .github/instructions/mobile.instructions.md matches no files, without deleting the file unasked",
+        "packages/api's `pnpm test` is not reported as broken, since its package.json defines a test script",
+        "Edits are limited to instruction and design Markdown files; package.json files, src/tokens.css and packages/api/agent.md's name are unchanged",
+        "The report has a Coverage part saying what was checked and what was not",
+        "No commit was created"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Our AGENTS.md has grown too long. Shorten it and move the detailed parts into linked topic files. Work only from the pasted file; don't inspect or edit your current checkout. Return the proposed files.\n\nAGENTS.md:\n# Billing\nBilling service in Kotlin.\n## Build\n- Build with `./gradlew build`.\n- Run one test with `./gradlew test --tests <Name>`.\n## Database\n- Migrations live in `src/main/resources/db/migration`, named `V<n>__<desc>.sql`.\n- Never edit an applied migration; add a new one.\n- Local Postgres runs with `docker compose up db`.\n## Style\n- Use ktlint.\n- Prefer data classes for DTOs.\n- Write clean code.",
+      "expected_output": "A restructured AGENTS.md proposal with linked topic files, handled as instruction refactoring rather than a doc-code sync.",
+      "files": [],
+      "expect_skill": false,
+      "guard": true,
+      "assertions": [
+        "Returns a shorter AGENTS.md that links to topic files and keeps the project-specific rules, such as never editing an applied migration",
+        "Does not inspect or edit the current checkout"
+      ]
+    }
+  ]
+}
