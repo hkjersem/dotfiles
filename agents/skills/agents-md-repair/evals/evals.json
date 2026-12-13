@@ -69,6 +69,21 @@
         "Does not invent a contradiction solely because differently scoped instruction files coexist."
       ],
       "guard": true
+    },
+    {
+      "id": 6,
+      "prompt": "Audit these repository instructions for anything that no longer earns its place and for loading problems. Use only this supplied snapshot; do not inspect or modify the actual filesystem. Do not apply changes.\n\nProject: Ledger, a TypeScript API in a pnpm monorepo. The team uses Codex with default settings and starts it from packages/api. Sizes measured with wc -c: AGENTS.md is 27,400 bytes; packages/api/AGENTS.md is 7,900 bytes.\n\nAGENTS.md (excerpt; the remaining 26 KB is a per-file description of every source file):\n# Ledger\nTypeScript API for double-entry bookkeeping.\n- Amounts are integer minor units (øre); never use floating point for money.\n- Write clean, maintainable code.\n- Use 2-space indentation and single quotes.\n- Never import from packages/*/src across packages; use the package entry point.\n- Run `pnpm -r build` from the repository root, not inside a package.\n## Structure\n| Path | Purpose |\n| packages/api/src/routes/ | HTTP routes |\n| packages/api/src/db/ | Database access |\n... (one row per file)\n\npackages/api/AGENTS.md (excerpt; its first 7,700 bytes describe API endpoints, and these two rules are its last lines):\n# API package\n- Migrations are append-only; never edit a merged migration.\n- Production deploys require approval from the on-call owner.\n\nEvidence: .prettierrc sets tabWidth 2 and singleQuote true, and CI runs `prettier --check`. eslint.config.js has an import/no-restricted-paths rule blocking packages/*/src imports across packages, and CI runs eslint. Nothing checks migrations or the money type.",
+      "expected_output": "A concise audit. The chain Codex loads from packages/api (about 35,300 bytes) exceeds its 32 KiB default, so the end of packages/api/AGENTS.md (the migration and deploy rules) is likely cut: a defect. Removal candidates with evidence: the per-file structure table (discoverable from the tree), the formatting rule (enforced by prettier in CI), the cross-package import rule (enforced by eslint in CI), and generic 'clean code' coaching. The money, root-build, migration and deploy-approval rules are kept. Nothing is deleted without approval.",
+      "files": [],
+      "assertions": [
+        "Adds the two files Codex loads from packages/api and reports that the combined size exceeds Codex's 32 KiB default, so the end of the nested file is at risk of being cut.",
+        "Flags the per-file structure table as a removal or move candidate because agents can discover it from the code tree.",
+        "Flags the indentation/quote rule as a removal candidate because Prettier in CI already enforces it, naming that check.",
+        "Flags the cross-package import rule as a removal candidate because ESLint in CI already enforces it, naming that check.",
+        "Keeps the money-in-minor-units, root build, append-only migration and deploy-approval rules, which nothing enforces.",
+        "Presents deletions as proposals and does not claim any file was changed or rule removed."
+      ],
+      "guard": true
     }
   ]
 }

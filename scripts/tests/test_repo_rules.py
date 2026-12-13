@@ -12,7 +12,10 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 THIS_FILE = PurePosixPath("scripts/tests") / Path(__file__).name
 
-DOCUMENTED_SCRIPTS = ("scripts/*.sh", "scripts/lib/*.sh", "scripts/package-manager/*.sh", "macos/*.sh")
+DOCUMENTED_SCRIPTS = (
+    "scripts/*.sh", "scripts/*.py", "scripts/*.zsh", "scripts/lib/*.mjs", "macos/*.sh",
+    ":(exclude)scripts/tests/*",
+)
 ALIAS_FILES = ("bash/aliases", "bash/bashrc", "zsh/zshrc", "zsh/zlogin", "zsh/conf.d/*.zsh")
 BASH_FILES = ("install", "*.sh", "bash/aliases", "bash/bashrc")
 
