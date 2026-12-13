@@ -1,13 +1,13 @@
 ---
 title: Test whether instruction rules still change behaviour
-status: active
+status: done
 summary: Measure, with and without each rule, whether agent instructions still change what agents do, so unneeded rules can go.
 kind: investigation
 ---
 
 # Test whether instruction rules still change behaviour
 
-[Roadmap](../ROADMAP.md)
+[Roadmap](../../ROADMAP.md)
 
 ## Outcome
 
@@ -75,3 +75,12 @@ difference.
   precedent is untested. Three runs of one prompt per rule is a smoke test.
 - 2026-12-14: Owner approved. Removed the Brewfile rule and its eval case;
   reworded the machine-local settings rule. Rerun `rules` after committing.
+- 2026-12-14: Rerun on the committed rules, 3 runs per arm. Zsh module rule:
+  100% with it, 87% without; one run without it put the settings straight in
+  `zsh/zshrc`. With the reworded rule every run now extends `env.zsh` instead
+  of creating a module. Keep it. Machine-local settings rule: 100% in both
+  arms again, but the prompt names a setting with nearby precedents
+  (`audit-ignore`, `roadmap-paths`).
+- 2026-12-14: Accepted by the owner and closed. Usage is in
+  [docs/agent-skills.md](../../docs/agent-skills.md#instruction-rule-evals); new
+  removal candidates come from `agents-md-repair` and the agent reviews.

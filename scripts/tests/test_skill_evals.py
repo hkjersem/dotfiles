@@ -190,7 +190,7 @@ class SkillEvalsTests(unittest.TestCase):
             cwd = next(line for line in answer.splitlines() if line.startswith("cwd="))
             self.assertNotIn("rule", cwd)
             self.assertNotIn(str(self.out), cwd)
-            for hidden in ("agents/rule-evals", "roadmap/instruction-rule-testing.md"):
+            for hidden in ("agents/rule-evals", "roadmap/archive/instruction-rule-testing.md"):
                 self.assertFalse((run / "workspace" / hidden).exists(), hidden)
             self.assertTrue((run / "workspace" / "ROADMAP.md").is_file())
             self.assertEqual(json.loads((run / "status.json").read_text()), {"ok": True, "problem": ""})

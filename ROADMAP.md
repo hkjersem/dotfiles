@@ -34,7 +34,6 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 ## Now
 
 - [Review older agent conversations](roadmap/agent-conversation-cleanup.md) · active · investigation · Review and confirmed cleanup implemented (Copilot delete with Trash copy, Codex archive, Claude native setting); real runs done, awaiting the owner's acceptance. Claude app stores are not yet inventoried. · **blocked:** Claude desktop and account histories need a safe metadata-only source.
-- [Test whether instruction rules still change behaviour](roadmap/instruction-rule-testing.md) · active · investigation · Measure, with and without each rule, whether agent instructions still change what agents do, so unneeded rules can go.
 
 ## Next
 

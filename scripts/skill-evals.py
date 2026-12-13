@@ -49,7 +49,7 @@ RULES = "rules"
 SKILL_ARMS = ("with_skill", "without_skill")
 RULE_ARMS = ("with_rule", "without_rule")
 # Left out of rule snapshots, since they name the rules under test.
-SNAPSHOT_HIDDEN = ("agents/rule-evals", "roadmap/instruction-rule-testing.md")
+SNAPSHOT_HIDDEN = ("agents/rule-evals", "roadmap/archive/instruction-rule-testing.md")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import output  # noqa: E402
