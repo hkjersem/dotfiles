@@ -44,6 +44,12 @@ expect today, and lists changes worth adopting. It covers:
      lists in `scripts/audit-skills.sh`
    - skill sync: `scripts/sync-agent-skills.sh`, `agents/skills/`
    - instructions: `agents/AGENTS.md`
+   - how each agent loads project instruction files (names, nested and
+     on-demand loading, size limits): the Length section of
+     `agents/skills/agents-md-repair/SKILL.md` and the nested-files and
+     agent-instructions sections of `agents/skills/doc-sync/SKILL.md`.
+     Update the stated limits when they change, and check that this repo's
+     root `AGENTS.md` fits them.
    - subagent mechanics: `agents/skills/orchestrate/references/tools.md`
      (spawn tools, built-in agent types, per-dispatch model choice, nesting
      and background behaviour). Update its checked date and recheck its open
@@ -79,8 +85,12 @@ expect today, and lists changes worth adopting. It covers:
    case's gap between the arms and the pair in the Log, and compare the gaps
    with the previous entry. If a model was retired, pick its replacement and
    record the new results as the new baseline. Tighten or remove assertions
-   listed under "Passed in every run". Defer larger work to a separate roadmap
-   item.
+   listed under "Passed in every run". A skill whose baseline passes its
+   discriminating assertions consistently across two runs, with its guard
+   cases still covered, is a candidate to shrink or retire, since the models
+   now do it unaided; a zero gap where both arms fail is not. Propose it
+   rather than deleting. Defer larger work to a
+   separate roadmap item.
 8. Report findings and proposed changes.
 9. Add a dated line to the Log with the outcome, including whether a known
    regression recurred and whether its safeguard prevented it.

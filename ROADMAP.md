@@ -37,7 +37,7 @@ _Nothing in progress._
 
 ## Next
 
-_Nothing committed._
+- [Run cadence for commands and skills](roadmap/run-cadence.md) · planned · Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
 
 ## Routines
 
@@ -49,6 +49,7 @@ _Nothing committed._
 
 - [agent-resume for Codex and Claude Code](roadmap/agent-resume.md) · idea · One agent-resume command that resumes stopped Codex and Claude Code sessions, replacing codex-resume.
 - [Shell history sync between Macs](roadmap/shell-history-sync.md) · idea · investigation · Merge zsh history between my Macs on demand over the local network, with no cloud service.
+- [Test whether instruction rules still change behaviour](roadmap/instruction-rule-testing.md) · planned · investigation · Measure, with and without each rule, whether agent instructions still change what agents do, so unneeded rules can go. · when: the doc-sync skill and the agents-md-repair changes are committed
 - [Verify the Node 26 LTS switch](roadmap/node-26-lts-switch.md) · planned · investigation · Check that the first dotfiles-update after Node 26 becomes LTS installs it cleanly with corepack, globals and package managers working. · when: Node 26 becomes LTS (planned 2026-10-28) and dotfiles-update has run
 <!-- roadmap:end -->
 

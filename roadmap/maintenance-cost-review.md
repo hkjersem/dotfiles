@@ -65,6 +65,15 @@ should exist.
    per-command JSON-RPC code.
    Check command descriptions and skill discovery against the shared
    `dotfiles-help` registry rather than maintaining duplicate catalogues.
+   Check skill budgets in the installed Copilot: whether it warns that the
+   skill list exceeds its character budget and which skills it redacts
+   (descriptions count, not only `SKILL.md` bodies), and the size of each
+   repo-authored `SKILL.md`. Verify the current budget, then propose shorter
+   descriptions or moving detail into `references/`.
+   Run the `doc-sync` skill on this repository in report-only mode, and the
+   `agents-md-repair` skill as an audit of the root `AGENTS.md`, which must
+   fit the loading limits its Length section lists. Report their findings
+   with the others; fixes happen only on request.
 5. Report a short table (group, cost, use, churn) and, for each finding,
    propose delete, merge, shrink, decouple tests or keep, with the lines it
    would save and what could break. Changes happen only on request.
