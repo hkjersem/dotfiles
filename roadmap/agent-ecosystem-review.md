@@ -27,7 +27,10 @@ expect today, and lists changes worth adopting. It covers:
   the agents we use that should be managed here. The repo manages none of them
   yet, so a finding becomes a proposal, not a change.
 - **Agents:** which agents are in use. Add providers that we have adopted and
-  remove providers that we no longer use.
+  remove providers that we no longer use. Include the GitHub Copilot app
+  (`com.github.githubapp`): it shares `~/.copilot` session state, registers
+  chats in `~/.copilot/data.db` and keeps its own `~/.github-copilot-cli`;
+  check that how it registers chats still matches what `clean-agents` keeps.
 
 ## Steps
 

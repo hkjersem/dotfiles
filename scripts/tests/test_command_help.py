@@ -542,6 +542,20 @@ zpty -d z
         self.assertIn("--cached", self.complete(["files"], " sizes --")["files"])
         self.assertEqual(self.complete(["files"], " caches --")["files"],
                          {"--help", "--limit", "--verbose", "--include-configured"})
+        self.assertEqual(self.complete(["clean-agents"], " --")["clean-agents"],
+                         {"--help", "--inspect", "--agent", "--verbose", "--dry-run",
+                          "--only", "--keep-version", "--chats", "--older-than", "--include-session",
+                          "--project", "--exact", "--exclude-project", "--protection"})
+        self.assertEqual(self.complete(["clean-agents"], " --agent ")["clean-agents"],
+                         {"all", "copilot", "claude", "codex"})
+        self.assertEqual(self.complete(["clean-agents"], " --only ")["clean-agents"],
+                         {"copilot-packages", "copilot-chats", "codex-chats"})
+        self.assertIn("30d", self.complete(["clean-agents"], " --chats --older-than ")["clean-agents"])
+        self.assertEqual(self.complete(["clean-agents"], " --chats --older-than 2")["clean-agents"],
+                         {"2m", "2h", "2d", "2w"})
+        chat_flags = self.complete(["clean-agents"], " --chats --")["clean-agents"]
+        self.assertTrue({"--agent", "--older-than"}.issubset(chat_flags), chat_flags)
+        self.assertFalse({"--only", "--dry-run", "--inspect", "--keep-version"} & chat_flags, chat_flags)
         for name in names - {"caches"}:
             with self.subTest(command=name):
                 offered = self.complete(["files"], f" {name} --")["files"]

@@ -44,6 +44,22 @@ repo's scripts still match them.
    - oh-my-zsh, zsh plugins and fzf: `scripts/install-zsh-plugins.sh`,
      `zsh/conf.d/`
    - dotbot: `install`, `install.conf.yaml`
+   - Copilot, Claude Code and Codex storage integrations: `clean-agents.py`,
+     `scripts/lib/agent_sessions.py`, `agent-awake.py` and `docs/cleanup.md`.
+     Check package roots, launcher/version selection, activity signals,
+     chat metadata schemas and native retention/deletion controls. Look for
+     native APIs that can replace custom cleanup; a new API is not permission
+     to invoke deletion. Validate changes in isolated fixtures; only the
+     read-only live checks below touch live agent storage.
+     Chat cleanup (`scripts/lib/chat_cleanup.py`,
+     `scripts/lib/copilot-sessions.mjs`) relies on: Copilot's
+     `sessions.checkInUse`/`bulkDelete` in `copilot-sdk`, `workspace.yaml`
+     `client_name`/`last_client_name`/`user_named`, the
+     `session.schedule_created` event name, `inuse.*`/`.hold` markers and the
+     `sessions` table in `data.db`; Codex's `thread/archive`,
+     `thread/loaded/list`, `thread/queue/list` and the bundled CLI path in
+     ChatGPT.app; Claude's `cleanupPeriodDays` and
+     `desktopSessionCleanupPeriodDays`.
    - Native developer-cache cleaners: `scripts/lib/cache_cleaners.py` and
      `scripts/lib/orphan_caches.py`. Check changed store formats, configured
      paths, lock/retention semantics and newly supported native cleanup.
@@ -81,8 +97,28 @@ message `codex-resume` sends, none changes chats, settings or other state.
 
 | Integration | Relies on | Check and expected result |
 |---|---|---|
+| Copilot chat cleanup | `copilot-sdk` runtime connection, `sessions.checkInUse` | Runtime script below: prints the newest runtime and `{'inUse': [], ...}` |
+| Codex chat cleanup | App server `thread/loaded/list` | Runtime script below: prints a thread count |
 | codex-resume | App server queue, rate limits, session logs, chat database | `codex-resume --limits` and `--list`, then `codex-resume --now --chat <id> --message "Reply with OK only."`: the app takes the message and the reply finishes |
+| Chat metadata, all three agents | Copilot `workspace.yaml` and `data.db`, Claude Code transcripts and settings, Codex session index | `clean-agents --chats --verbose`: no warnings, recent chats have titles and dates. Then `clean-agents --dry-run --only copilot-chats --older-than 30d` and `codex-chats`: the kept reasons make sense |
 | agent-awake hooks, all three agents | Each agent's hook configuration and turn events | `agent-awake --status`: helper and hooks installed, the reviewing agent's own hold shows as working, and each agent used since the last review has a recent hold |
+
+Runtime script, run from `~/.dotfiles/scripts` (needs Node and the Codex app):
+
+```sh
+python3 - <<'PY'
+import importlib.util, sys
+sys.path[:0] = [".", "lib"]
+spec = importlib.util.spec_from_file_location("clean_agents", "clean-agents.py")
+agents = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agents)
+runtime = agents.newest_runtime()
+print(runtime.name, agents.chat_cleanup.copilot_rpc(runtime, "check", ["00000000-0000-4000-8000-000000000000"]))
+from lib.codex_app_server import AppServer
+with AppServer("tool-updates-review") as server:
+    print("Codex loaded threads:", len(list(server.paged("thread/loaded/list"))))
+PY
+```
 
 ## Log
 

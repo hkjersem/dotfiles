@@ -4,7 +4,7 @@
 # flags as indented "  -x, --flag  description" lines. flag-highlight.zsh reads
 # the same list.
 typeset -ga dotfiles_commands=(
-  agent-awake agent-sessions audit-repo clean-caches clean-docker codex-resume copy-clean
+  agent-awake agent-sessions audit-repo clean-agents clean-caches clean-docker codex-resume copy-clean
   dotfiles-audit dotfiles-defaults dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
   files history-delete install-node nosync npm-globals-diff npm-release-age
   pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean
@@ -279,6 +279,25 @@ _dotfiles_clean_docker() {
     '(--inspect -n --dry-run)'{-n,--dry-run}'[Show the cleanup plan without prompting or cleaning]'
 }
 compdef _dotfiles_clean_docker clean-docker
+
+_dotfiles_clean_agents() {
+  _arguments \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '(-n --dry-run --only --keep-version --chats --older-than)--inspect[Show known storage without changing anything]' \
+    '(--inspect -n --dry-run --only --keep-version)--chats[Summarise saved chat metadata without changing conversations]' \
+    '(--inspect --keep-version)--older-than[Select chats by metadata activity age]:age:_dotfiles_age' \
+    '(--inspect --chats)'{-n,--dry-run}'[Preview cleanup; never deletes]' \
+    '(--inspect --chats)--only[Select what to clean up]:scope:(copilot-packages copilot-chats codex-chats)' \
+    '*--include-session[Also select this named or scheduled Copilot chat]:session ID:' \
+    '*--project[Only chats started in this folder or below it]:folder:_files -/' \
+    '--exact[Match only the --project folders, not folders below them]' \
+    '*--exclude-project[Leave out chats started in this folder or below it]:folder:_files -/' \
+    '(--chats --older-than)*--keep-version[Protect a stable version from removal]:version:' \
+    '--agent[Provider to inspect]:agent:(all copilot claude codex)' \
+    '(--inspect -n --dry-run --only --keep-version)--protection[Cross-check tracked terminal records with --chats]' \
+    '(-v --verbose)'{-v,--verbose}'[List individual chats, or show storage warning paths]'
+}
+compdef _dotfiles_clean_agents clean-agents
 
 # Git and machine setup
 

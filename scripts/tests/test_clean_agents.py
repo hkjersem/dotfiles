@@ -1,0 +1,806 @@
+"""Offline Copilot package cleanup using disposable fixtures."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import uuid
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "clean-agents.py"
+sys.path.insert(0, str(SCRIPT.parent))
+SPEC = importlib.util.spec_from_file_location("clean_agents_packages", SCRIPT)
+AGENTS = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(AGENTS)
+from lib import agent_storage as STORAGE  # noqa: E402
+
+
+class PackagePlanTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path.cwd() / f".test-agent-packages-{uuid.uuid4().hex}"
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
+        environment = patch.dict(os.environ, {"HOME": str(self.root)}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        home = patch.object(Path, "home", return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
+
+    def package(self, version, family="darwin-arm64", base=".copilot"):
+        path = self.root / base / "pkg" / family / version
+        path.mkdir(parents=True)
+        (path / "package.json").write_text(json.dumps({
+            "name": "@github/copilot", "version": version,
+        }))
+        (path / "index.js").write_text("export const fixture = true;\n")
+        return path
+
+    def invoke(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                patch.object(AGENTS, "prevent_cloud_downloads"), \
+                patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            code = AGENTS.main(list(args))
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def snapshot(self):
+        return {str(path.relative_to(self.root)): path.read_bytes()
+                for path in self.root.rglob("*") if path.is_file() and not path.is_symlink()}
+
+    def test_numeric_retention_and_actual_fixture_bytes_reported_without_changes(self):
+        oldest = self.package("1.0.8")
+        self.package("1.0.9")
+        self.package("1.0.10")
+        before = self.snapshot()
+        size = sum(path.stat().st_blocks * 512 for path in oldest.iterdir())
+        code, text, error = self.invoke("--dry-run")
+        self.assertEqual((code, error), (0, ""))
+        self.assertTrue(text.startswith("Dry run"))
+        folder = "~/" + str(oldest.relative_to(self.root))
+        self.assertIn(f"{AGENTS.human_size(size)}  {folder}", text)
+        self.assertIn(f"Selected: 1; allocated size: {AGENTS.human_size(size)}.", text)
+        self.assertIn("newest / rollback", text)
+        self.assertIn("Close all Copilot sessions", text)
+        self.assertIn("not a reclaim estimate", text)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_each_architecture_and_root_keeps_its_own_two_versions(self):
+        for family in ("universal", "darwin-arm64"):
+            for version in ("1.0.1", "1.0.2", "1.0.3"):
+                self.package(version, family)
+        self.package("0.0.1", base="override")
+        with patch.dict(os.environ, {"COPILOT_PKG_CACHE_HOME": str(self.root / "override")}):
+            code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("newest / rollback"), 5)
+        self.assertEqual(text.count("Older recognised package."), 2)
+
+    def test_persistent_session_lock_directory_does_not_block_package_cleanup(self):
+        oldest = self.package("1.0.1")
+        kept = [self.package(version) for version in ("1.0.2", "1.0.3")]
+        locks = oldest.parent / ".session-operation-locks"
+        locks.mkdir()
+        for version in ("0.0.9", "1.0.1", "1.0.3"):
+            (locks / (version + ".lock")).touch()
+        before = self.snapshot()
+        code, text, error = self.invoke("--dry-run")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Selected: 1;", text)
+        self.assertNotIn("Incomplete inspection", text)
+        self.assertEqual(self.snapshot(), before)
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            code, _, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual((code, error), (0, ""))
+        self.assertFalse(oldest.exists())
+        self.assertTrue(all(path.is_dir() for path in kept))
+        self.assertEqual(sorted(path.name for path in locks.iterdir()),
+                         ["0.0.9.lock", "1.0.1.lock", "1.0.3.lock"])
+
+    def test_unknown_or_linked_session_lock_entries_block_cleanup(self):
+        package = self.package("1.0.1")
+        locks = package.parent / ".session-operation-locks"
+        locks.mkdir()
+        for name, kind in (("unknown", "file"), ("1.0.1.lock", "nonempty"),
+                           ("1.0.1.lock", "directory"), ("1.0.1.lock", "symlink")):
+            with self.subTest(kind=kind):
+                path = locks / name
+                if kind == "directory":
+                    path.mkdir()
+                elif kind == "symlink":
+                    path.symlink_to(package / "index.js")
+                else:
+                    path.write_text("unexpected" if kind == "nonempty" else "")
+                with patch.object(AGENTS, "confirm_cleanup", side_effect=AssertionError("prompted")):
+                    code, text, _ = self.invoke("--only", "copilot-packages")
+                self.assertEqual(code, 1)
+                self.assertIn("Incomplete inspection", text)
+                self.assertTrue(package.is_dir())
+                if kind == "directory":
+                    path.rmdir()
+                else:
+                    path.unlink()
+
+    def test_open_session_lock_blocks_mutation_before_confirmation(self):
+        oldest = self.package("1.0.1")
+        for version in ("1.0.2", "1.0.3"):
+            self.package(version)
+        locks = oldest.parent / ".session-operation-locks"
+        locks.mkdir()
+        (locks / "1.0.1.lock").touch()
+        before = self.snapshot()
+        with patch.object(AGENTS.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0, "42 1 Mon Nov 9 09:00:00 2026 /usr/bin/python3\n", ""),
+                subprocess.CompletedProcess([], 0, "p42\n", "")]) as run, \
+                patch.object(AGENTS, "confirm_cleanup", side_effect=AssertionError("prompted")):
+            code, _, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual(code, 1)
+        self.assertIn("package files are open", error)
+        self.assertEqual(run.call_args.args[0][-2:], ["+D", str(locks.parent.parent)])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_explicit_and_environment_pins_dist_and_stale_markers_are_protected(self):
+        paths = {version: self.package(version) for version in
+                 ("1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6")}
+        (paths["1.0.3"] / "inuse.999999999.lock").touch()
+        before = self.snapshot()
+        with patch.dict(os.environ, {"COPILOT_CLI_VERSION": "1.0.2",
+                                    "COPILOT_CLI_RESOLVED_DIST_DIR": str(paths["1.0.4"])}):
+            code, text, _ = self.invoke("--dry-run", "--keep-version", "1.0.1",
+                                        "--keep-version", "9.0.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("explicit version protection"), 2)
+        self.assertIn("distribution override", text)
+        self.assertIn("in-use marker (ownership unverified)", text)
+        self.assertIn("Protection unmatched", text)
+        self.assertNotIn("Older recognised package.", text)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_active_copilot_blocks_mutation_before_confirmation(self):
+        for version in ("1.0.1", "1.0.2", "1.0.3"):
+            self.package(version)
+        before = self.snapshot()
+        with patch.object(AGENTS.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, "123 1 Mon Nov 9 09:00:00 2026 /Applications/copilot\n", "")), \
+                patch.object(AGENTS, "confirm_cleanup", side_effect=AssertionError("prompted")):
+            code, text, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual(code, 1)
+        self.assertIn("Close all Copilot", error)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_unknown_identity_layout_staging_and_symlinks_are_not_proposed(self):
+        path = self.package("1.0.1")
+        (path / "package.json").write_text('{"name":"other","version":"1.0.1"}')
+        (path.parent / ".extracting-1.0.2").mkdir()
+        (path.parent.parent / "other-arch").mkdir()
+        linked = self.package("1.0.3")
+        (linked / "external").symlink_to(self.root)
+        code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        for message in ("Unrecognised package identity", "update staging", "Unknown package layout",
+                        "Symlink skipped", "Incomplete inspection"):
+            self.assertIn(message, text)
+        self.assertNotIn("Older recognised package.", text)
+        self.assertTrue(path.exists())
+
+    def test_changed_tree_is_unknown_not_a_retention_candidate(self):
+        path = self.package("1.0.1")
+        original = AGENTS.tree_metadata
+        calls = 0
+
+        def metadata(target):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                (target / "new-update-file").write_text("concurrent update")
+            return original(target)
+
+        with patch.object(AGENTS, "tree_metadata", side_effect=metadata):
+            code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("Package changed during inspection", text)
+        self.assertNotIn("Older recognised package.", text)
+        self.assertTrue((path / "new-update-file").exists())
+
+    def test_relative_override_fails_closed_and_help_never_inspects(self):
+        with patch.dict(os.environ, {"COPILOT_CACHE_HOME": "relative"}):
+            code, _, error = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("absolute paths", error)
+        with patch.object(AGENTS, "package_inventory", side_effect=AssertionError("inspected")), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+            AGENTS.main(["--help"])
+        self.assertEqual(result.exception.code, 0)
+
+    def test_missing_roots_deduplication_and_unknown_selection(self):
+        code, text, error = self.invoke("--dry-run")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("No recognised packages found", text)
+        self.package("1.0.1")
+        home = str(self.root / ".copilot")
+        with patch.dict(os.environ, {"COPILOT_PKG_CACHE_HOME": home, "COPILOT_CACHE_HOME": home,
+                                    "COPILOT_HOME": home, "COPILOT_CLI_VERSION": "next",
+                                    "COPILOT_CLI_DIST_DIR": "relative"}):
+            code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        self.assertEqual(text.count("newest / rollback"), 1)
+        self.assertIn("Unknown COPILOT_CLI_VERSION", text)
+        self.assertIn("Relative Copilot distribution override", text)
+
+    def test_symlinked_root_is_unknown_and_manifest_is_not_opened(self):
+        path = self.package("1.0.1")
+        (self.root / ".copilot").rename(self.root / "actual")
+        (self.root / ".copilot").symlink_to(self.root / "actual", target_is_directory=True)
+        with patch.object(AGENTS, "read_manifest", side_effect=AssertionError("link followed")):
+            code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("Symlink skipped", text)
+        self.assertNotIn("Older recognised package.", text)
+        self.assertTrue(path.exists())
+
+    def test_malformed_manifest_and_missing_entrypoint_are_unknown(self):
+        malformed = self.package("1.0.1")
+        missing = self.package("1.0.2")
+        (malformed / "package.json").write_text("[")
+        (missing / "index.js").unlink()
+        code, text, _ = self.invoke("--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("Invalid package manifest", text)
+        self.assertIn("Missing package entry point", text)
+        self.assertNotIn("Older recognised package.", text)
+
+    def test_inspection_stays_separate_from_package_planning(self):
+        with patch.object(AGENTS, "package_inventory", side_effect=AssertionError("packages read")), \
+                patch.object(AGENTS, "report_agents") as report:
+            code, _, _ = self.invoke("--inspect", "--agent", "claude")
+        self.assertEqual(code, 0)
+        report.assert_called_once()
+        for args in (["--inspect", "--dry-run"], ["--inspect", "--keep-version", "1.0.1"],
+                     ["--dry-run", "--agent", "codex"], ["--dry-run", "--keep-version", "../other"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                AGENTS.main(args)
+            self.assertEqual(result.exception.code, 2)
+
+    def test_apply_and_cancel_remove_only_older_fixture_packages(self):
+        oldest = self.package("1.0.1")
+        kept = [self.package(version) for version in ("1.0.2", "1.0.3")]
+        conversation = self.root / ".copilot/session-state/keep.txt"
+        conversation.parent.mkdir()
+        conversation.write_text("keep chat")
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=False):
+            code, _, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual((code, error), (0, ""))
+        self.assertTrue(oldest.exists())
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            code, text, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Older package removed", text)
+        self.assertFalse(oldest.exists())
+        self.assertTrue(all(path.is_dir() for path in kept))
+        self.assertEqual(conversation.read_text(), "keep chat")
+
+    def test_changed_plan_or_new_user_after_confirmation_prevents_deletion(self):
+        oldest = self.package("1.0.1")
+        for version in ("1.0.2", "1.0.3"):
+            self.package(version)
+        def confirm():
+            (oldest / "new-file").write_text("update")
+            return True
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", side_effect=confirm):
+            code, _, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual(code, 1)
+        self.assertIn("changed after preview", error)
+        self.assertTrue(oldest.exists())
+        with patch.object(AGENTS, "require_offline", side_effect=[
+                None, OSError("package files are open")]), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            code, _, error = self.invoke("--only", "copilot-packages")
+        self.assertEqual(code, 1)
+        self.assertIn("files are open", error)
+        self.assertTrue(oldest.exists())
+
+    def test_open_files_and_failed_process_queries_fail_closed(self):
+        self.package("1.0.1")
+        for results, message in (
+            ([subprocess.CompletedProcess([], 0, "42 1 Mon Nov 9 09:00:00 2026 /usr/bin/python3\n", ""),
+              subprocess.CompletedProcess([], 0, "p777\n", "")], "package files are open"),
+            ([subprocess.CompletedProcess([], 0, "42 1 Mon Nov 9 09:00:00 2026 /usr/bin/python3\n", ""),
+              subprocess.CompletedProcess([], 1, "p777\n", "")], "package files are open"),
+            ([subprocess.CompletedProcess([], 0, "42 1 Mon Nov 9 09:00:00 2026 /usr/bin/python3\n", ""),
+              subprocess.CompletedProcess([], 1, "", "permission denied")], "verify open"),
+            ([subprocess.CompletedProcess([], 0, "", "")], "empty ps output"),
+            ([subprocess.CompletedProcess([], 0, "invalid", "")], "unrecognised ps output"),
+            ([subprocess.CompletedProcess([], 1, "", "permission denied")], "permission denied"),
+        ):
+            with self.subTest(message=message), \
+                    patch.object(AGENTS.subprocess, "run", side_effect=results):
+                with self.assertRaisesRegex(OSError, message):
+                    AGENTS.require_offline()
+        with patch.object(AGENTS.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0, "42 1 Mon Nov 9 09:00:00 2026 /usr/bin/python3\n", ""),
+                subprocess.CompletedProcess([], 1, "", "")]):
+            AGENTS.require_offline()
+
+    def test_confirmation_uses_shared_bash_prompt(self):
+        with patch.object(AGENTS.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 1)) as run:
+            self.assertFalse(AGENTS.confirm_cleanup())
+        self.assertEqual(run.call_args.args[0][:2], ["/bin/bash", "-c"])
+        self.assertIn("confirm_apply", run.call_args.args[0][2])
+
+    def test_apply_preserves_pins_and_markers_but_removes_unprotected_version(self):
+        packages = {version: self.package(version) for version in
+                    ("1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5")}
+        (packages["1.0.2"] / ".hold").touch()
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            code, _, error = self.invoke("--only", "copilot-packages", "--keep-version", "1.0.1")
+        self.assertEqual((code, error), (0, ""))
+        self.assertFalse(packages["1.0.3"].exists())
+        self.assertTrue(all(packages[v].is_dir() for v in ("1.0.1", "1.0.2", "1.0.4", "1.0.5")))
+
+    def test_replaced_entry_during_removal_does_not_follow_external_link(self):
+        package = self.package("1.0.1")
+        outside = self.root / "source.txt"
+        outside.write_text("keep source")
+        plan = AGENTS.removal_plan(package)
+        (package / "index.js").unlink()
+        (package / "index.js").symlink_to(outside)
+        with self.assertRaisesRegex(OSError, "changed after preview"):
+            AGENTS.remove_package(plan)
+        self.assertEqual(outside.read_text(), "keep source")
+        self.assertTrue(package.exists())
+
+
+NODE = shutil.which("node")
+
+
+class StorageInspectionTests(unittest.TestCase):
+    """Metadata-only --inspect reports over isolated agent homes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def run_agents(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        home = self.root
+        overrides = {name: str(home / agent) for name, agent in (
+            ("COPILOT_HOME", "copilot"), ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"))}
+        with patch.object(Path, "home", return_value=home), patch.dict(os.environ, overrides), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = AGENTS.main(["--inspect", *args])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertEqual(stderr.getvalue(), "")
+        return stdout.getvalue()
+
+    def test_inspects_overrides_and_nested_allocations_without_reading_contents(self):
+        home = self.root / "copilot"
+        nested = home / "session-state/id/artifacts"
+        nested.mkdir(parents=True)
+        payload = nested / "private.txt"
+        payload.write_bytes(b"private conversation" * 1000)
+        package = home / "pkg/old-version"
+        package.mkdir(parents=True)
+        (package / "binary").write_bytes(b"x" * 9000)
+        for name in ("data.db", "data.db-wal"):
+            (home / name).write_bytes(b"not even a database")
+        (home / "session-state/link").symlink_to(self.root)
+        with patch.object(Path, "open", side_effect=AssertionError("file content read")), \
+                patch.object(subprocess, "run", side_effect=AssertionError("provider invoked")):
+            text = self.run_agents("--agent", "copilot")
+        expected = STORAGE.human_size(payload.stat().st_blocks * 512)
+        self.assertRegex(text, rf"{re.escape(expected)}\s+Conversation artifacts\s+session-state")
+        db_size = sum((home / name).stat().st_blocks * 512 for name in ("data.db", "data.db-wal"))
+        self.assertRegex(text, rf"{re.escape(STORAGE.human_size(db_size))}\s+Shared databases\s+2 files")
+        self.assertIn("Installed packages", text)
+        self.assertIn(str(home.resolve()), text)
+        self.assertNotIn("private conversation", text)
+        self.assertNotIn("─ Claude", text)
+        self.assertNotIn("─ Codex", text)
+        self.assertIn("not reclaim estimates", text)
+
+    def test_counts_compressed_archives_and_preserves_unscanned_data(self):
+        archived = self.root / "codex/archived_sessions"
+        archived.mkdir(parents=True)
+        rollout = archived / "rollout.jsonl.zst"
+        rollout.write_bytes(b"compressed transcript")
+        worktree = self.root / "codex/worktrees/source.txt"
+        worktree.parent.mkdir()
+        worktree.write_text("source")
+        projects = self.root / "claude/projects/project"
+        projects.mkdir(parents=True)
+        (projects / "memory").mkdir()
+        memory = projects / "memory/note.md"
+        memory.write_text("remember")
+        for folder in ("uploads", "shell-snapshots", "image-cache"):
+            directory = self.root / "claude" / folder
+            directory.mkdir()
+            (directory / "artifact").write_bytes(b"keep this")
+        before = {p: p.read_bytes() for p in (rollout, worktree, memory)}
+        text = self.run_agents("--verbose")
+        self.assertRegex(text, rf"{re.escape(STORAGE.human_size(rollout.stat().st_blocks * 512))}"
+                              r"\s+Archived rollouts\s+archived_sessions")
+        self.assertIn("projects/ includes auto memory", text)
+        for folder, label in (("uploads", "Uploaded attachments"), ("shell-snapshots", "Shell snapshots"),
+                              ("image-cache", "Legacy image cache")):
+            size = STORAGE.human_size((self.root / "claude" / folder / "artifact").stat().st_blocks * 512)
+            self.assertRegex(text, rf"{re.escape(size)}\s+{label}")
+        self.assertNotIn("worktrees/source.txt", text)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_reports_symlinked_homes_ancestors_and_categories_as_unknown(self):
+        actual = self.root / "actual"
+        (actual / "session-state").mkdir(parents=True)
+        (actual / "session-state/private").write_text("secret")
+        (self.root / "copilot").symlink_to(actual, target_is_directory=True)
+        claude = self.root / "claude"
+        claude.mkdir()
+        (claude / "projects").symlink_to(actual, target_is_directory=True)
+        with patch.object(STORAGE, "scan_sizes", side_effect=AssertionError("symlink scanned")):
+            text = self.run_agents("--verbose")
+        self.assertIn("Storage", text)
+        self.assertRegex(text, r"Unknown\s+Transcripts \+ memory")
+        self.assertIn("Symlink skipped", text)
+        with self.assertRaisesRegex(OSError, "Symlink skipped"):
+            STORAGE.storage_info(self.root.resolve() / "copilot/session-state")
+
+    def test_marks_partial_scan_unknown_and_keeps_other_categories(self):
+        root = self.root.resolve()
+        sessions = root / "copilot/session-state"
+        packages = root / "copilot/pkg"
+        sessions.mkdir(parents=True)
+        packages.mkdir()
+        original = STORAGE.scan_sizes
+
+        def partial(path, *args, **kwargs):
+            if path == sessions:
+                kwargs["warnings"][path / "denied"] = PermissionError("fixture denied")
+                return {Path("."): 1234}
+            return original(path, *args, **kwargs)
+
+        with patch.object(STORAGE, "scan_sizes", side_effect=partial):
+            text = self.run_agents("--agent", "copilot", "--verbose")
+        self.assertRegex(text, r"Unknown\s+Conversation artifacts")
+        self.assertRegex(text, r"0 B\s+Installed packages")
+        self.assertIn("fixture denied", text)
+        self.assertIn("Incomplete report", text)
+        self.assertNotIn("1.2 KiB", text)
+
+    def test_help_is_side_effect_free_and_rejects_cleanup_flags(self):
+        with patch.object(AGENTS, "report_agents", side_effect=AssertionError("storage inspected")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as result:
+                AGENTS.main(["--help"])
+        self.assertEqual(result.exception.code, 0)
+        for options in ([], ["--inspect", "--agent", "opencode"], ["--inspect", "--dry-run"],
+                        ["--only", "copilot"], ["--older-than", "30d"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                AGENTS.main(options)
+            self.assertEqual(result.exception.code, 2)
+
+
+class ChatCleanupTests(unittest.TestCase):
+    OLD = "2026-01-01T00:00:00.000Z"
+
+    def setUp(self):
+        self.root = Path.cwd() / f".test-agent-chats-{uuid.uuid4().hex}"
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
+        environment = patch.dict(os.environ, {"HOME": str(self.root)}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        home = patch.object(Path, "home", return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
+        self.state = self.root / ".copilot/session-state"
+        self.state.mkdir(parents=True)
+
+    def chat(self, number, client="github/cli", last="github/cli", updated=OLD, extra="", files=(), events=b"{}\n",
+             cwd=None):
+        session = f"00000000-0000-4000-8000-{number:012d}"
+        folder = self.state / session
+        folder.mkdir()
+        lines = [f"cwd: {cwd or f'/work/{number}'}", f"updated_at: {updated}", f"client_name: {client}"]
+        if last:
+            lines.append(f"last_client_name: {last}")
+        (folder / "workspace.yaml").write_text("\n".join(lines) + "\n" + extra)
+        (folder / "events.jsonl").write_bytes(events)
+        os.utime(folder / "events.jsonl", (1767225600, 1767225600))
+        for name in files:
+            (folder / name).write_text("")
+        return session
+
+    def plan(self, include=()):
+        warnings = []
+        selected, kept = AGENTS.chat_cleanup.copilot_plan(1770000000, set(include), warnings)
+        self.assertEqual(warnings, [])
+        return {c.session for c in selected}, {c.session: c.reasons for c in kept}
+
+    def invoke(self, *args, confirm=False):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                patch.object(AGENTS, "prevent_cloud_downloads"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=confirm), \
+                patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            code = AGENTS.main(list(args))
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_plan_selects_only_old_inactive_cli_chats(self):
+        eligible = self.chat(1)
+        legacy = self.chat(2, last="")
+        self.chat(3, updated="2099-01-01T00:00:00.000Z")
+        recent_journal = self.chat(4)
+        os.utime(self.state / recent_journal / "events.jsonl", None)
+        editor = self.chat(5, last="vscode")
+        autopilot = self.chat(6, client="github/autopilot", last="")
+        vscode_files = self.chat(7, files=("vscode.metadata.json",))
+        locked = self.chat(8, files=("inuse.123.lock",))
+        held = self.chat(9, files=(".hold",))
+        selected, kept = self.plan()
+        self.assertEqual(selected, {eligible, legacy})
+        self.assertEqual(set(kept), {editor, autopilot, vscode_files, locked, held})
+        self.assertTrue(all(reason.startswith("not CLI-only") for reason in kept[editor] + kept[autopilot]))
+        self.assertEqual(kept[locked], ("in use (lock present)",))
+
+    def test_named_and_scheduled_chats_need_include_session_but_locks_do_not_lift(self):
+        named = self.chat(1, extra="user_named: true\n")
+        # The marker straddles the reader's 1 MiB chunk boundary.
+        marker = b'{"type":"session.schedule_created"}\n'
+        scheduled = self.chat(2, events=b"x" * ((1 << 20) - 10) + marker)
+        locked_named = self.chat(3, extra="user_named: true\n", files=("inuse.1.lock",))
+        _, kept = self.plan()
+        self.assertEqual(kept[named], ("named",))
+        self.assertEqual(kept[scheduled], ("schedule events",))
+        selected, kept = self.plan({named, scheduled, locked_named})
+        self.assertEqual(selected, {named, scheduled})
+        self.assertEqual(kept[locked_named], ("in use (lock present)",))
+
+    def test_app_registered_chats_are_kept(self):
+        import sqlite3
+        registered = self.chat(1)
+        db = sqlite3.connect(self.root / ".copilot/data.db")
+        db.execute("create table sessions (id text)")
+        db.execute("insert into sessions values (?)", (registered,))
+        db.commit()
+        db.close()
+        _, kept = self.plan()
+        self.assertEqual(kept[registered], ("registered in the Copilot app",))
+
+    def test_dry_run_previews_without_runtime_or_changes(self):
+        session = self.chat(1)
+        before = sorted(p.name for p in self.state.iterdir())
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=AssertionError("runtime called")):
+            code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d")
+        self.assertEqual(code, 0)
+        self.assertIn("Selected: 1; kept: 0.", stdout)
+        self.assertIn("/work/1", stdout)
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), before)
+        self.assertTrue((self.state / session).is_dir())
+
+    def test_project_limits_selected_and_kept_chats_to_that_folder(self):
+        own, nested = self.chat(1), self.chat(2, cwd="/work/1/app")
+        self.chat(3, cwd="/work/10")
+        self.chat(4, cwd="/work/2")
+        self.chat(5, cwd="/work/1", last="vscode")
+        self.chat(6, cwd="/work/2", last="vscode")
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=AssertionError("runtime called")):
+            code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                          "--project", "/work/1", "--verbose")
+        self.assertEqual(code, 0)
+        self.assertIn("project: /work/1 and below", stdout)
+        self.assertIn("Selected: 2; kept: 1.", stdout)
+        self.assertIn(own, stdout)
+        self.assertIn(nested, stdout)
+        self.assertNotIn("/work/10", stdout)
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                      "--project", "/work/1", "--exact", "--verbose")
+        self.assertEqual(code, 0)
+        self.assertIn("Selected: 1; kept: 1.", stdout)
+        self.assertIn(own, stdout)
+        self.assertNotIn(nested, stdout)
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                      "--exclude-project", "/work/1", "--verbose")
+        self.assertEqual(code, 0)
+        self.assertIn("excluding: /work/1 and below", stdout)
+        self.assertIn("Selected: 2; kept: 1.", stdout)
+        self.assertNotIn(own, stdout)
+        self.assertNotIn(nested, stdout)
+        self.assertIn("/work/10", stdout)
+
+    def test_incomplete_inspection_changes_nothing(self):
+        self.chat(1)
+        broken = self.state / "00000000-0000-4000-8000-000000000099"
+        (broken / "workspace.yaml").mkdir(parents=True)
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=AssertionError("runtime called")):
+            code, stdout, _ = self.invoke("--only", "copilot-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing changed", stdout)
+
+    def test_apply_deletes_through_runtime_and_drops_copies_only_of_untouched_chats(self):
+        deleted, busy, raced, silent = self.chat(1), self.chat(2), self.chat(3), self.chat(4)
+        calls = []
+
+        def rpc(runtime, action, ids):
+            calls.append((action, list(ids)))
+            if action == "check":
+                return {"inUse": [busy], "freedBytes": {}}
+            shutil.rmtree(self.state / deleted)
+            # A chat Copilot leaves alone may still have lost files when the deletion failed partway.
+            (self.state / silent / "workspace.yaml").unlink()
+            return {"inUse": [raced], "freedBytes": {deleted: 10}}
+
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
+                patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            code, stdout, _ = self.invoke("--only", "copilot-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(calls[1], ("delete", [deleted, raced, silent]))
+        self.assertFalse((self.state / deleted).exists())
+        self.assertTrue((self.state / busy).is_dir() and (self.state / raced).is_dir())
+        trash = next((self.root / ".Trash").iterdir())
+        self.assertEqual(sorted(p.name for p in trash.iterdir()), [deleted, silent])
+        self.assertTrue((trash / deleted / "workspace.yaml").is_file())
+        self.assertTrue((trash / silent / "workspace.yaml").is_file())
+        self.assertIn(f"{raced}: in use", stdout)
+        self.assertIn(f"{silent}: not deleted by Copilot; its copy stays in the Trash", stdout)
+
+    def test_cancel_or_changed_plan_deletes_nothing(self):
+        session = self.chat(1)
+        rpc = patch.object(AGENTS.chat_cleanup, "copilot_rpc",
+                           side_effect=lambda runtime, action, ids: {"inUse": [], "freedBytes": {}}
+                           if action == "check" else self.fail("deleted"))
+        with rpc, patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            self.assertEqual(self.invoke("--only", "copilot-chats", "--older-than", "1d")[0], 0)
+            original = AGENTS.confirm_cleanup
+
+            def confirm_then_touch(prompt):
+                os.utime(self.state / session / "events.jsonl", (1767225700, 1767225700))
+                return True
+            with patch.object(AGENTS, "confirm_cleanup", side_effect=confirm_then_touch):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                        patch.object(AGENTS, "prevent_cloud_downloads"):
+                    code = AGENTS.main(["--only", "copilot-chats", "--older-than", "1d"])
+            self.assertIs(AGENTS.confirm_cleanup, original)
+        self.assertEqual(code, 1)
+        self.assertIn("changed after preview", stderr.getvalue())
+        self.assertTrue((self.state / session).is_dir())
+        self.assertFalse((self.root / ".Trash").exists())
+
+    def test_codex_archives_only_idle_unqueued_threads(self):
+        Chat = AGENTS.chat_cleanup.codex_chats.__globals__["Chat"]
+        chats = [Chat("codex", name, "/p", name, 1000.0, "fixture", flags)
+                 for name, flags in (("idle", ""), ("loaded", ""), ("queued", ""), ("unknown", ""), ("wedged", ""),
+                                     ("pinned", "pinned"), ("child", "subagent thread"),
+                                     ("archived", "archived"))]
+        requests = []
+
+        class Server:
+            def __init__(self, client):
+                requests.append(("open", client))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                requests.append(("close", None))
+
+            def paged(self, method, params=None):
+                if method == "thread/loaded/list":
+                    return ["loaded"]
+                if params["threadId"] == "unknown":
+                    raise AGENTS.chat_cleanup.RejectedError("not supported")
+                return [{"id": "m"}] if params["threadId"] == "queued" else []
+
+            def request(self, method, params=None):
+                requests.append((method, params))
+                if params["threadId"] == "wedged":
+                    raise RuntimeError("The Codex app server did not answer thread/archive in time.")
+                return {}
+
+        with patch.object(AGENTS.chat_cleanup, "codex_chats", return_value=chats), \
+                patch.object(AGENTS.chat_cleanup, "AppServer", Server):
+            code, stdout, _ = self.invoke("--only", "codex-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(requests, [("open", "clean-agents"), ("thread/archive", {"threadId": "idle"}),
+                                    ("thread/archive", {"threadId": "wedged"}), ("close", None)])
+        self.assertIn("Stopped", stdout)
+        self.assertIn("Archived               1 thread(s)", stdout)
+        for reason in ("loaded: loaded in Codex", "queued: queued messages", "unknown: queue unknown"):
+            self.assertIn(reason, stdout)
+        with patch.object(AGENTS.chat_cleanup, "codex_chats", return_value=[chats[0], chats[4]]), \
+                patch.object(AGENTS.chat_cleanup, "AppServer", Server):
+            code, _, _ = self.invoke("--only", "codex-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1, "a stopped run must not report success")
+
+    def test_chat_cleanup_arguments_are_validated(self):
+        for args, message in ((["--only", "copilot-chats"], "requires --older-than"),
+                              (["--only", "codex-chats", "--older-than", "1d", "--include-session", "x"],
+                               "--include-session requires"),
+                              (["--only", "codex-chats", "--older-than", "1d", "--keep-version", "1.0.105"],
+                               "--keep-version applies"),
+                              (["--inspect", "--project", "/work"], "--project requires"),
+                              (["--chats", "--exact"], "--exact requires"),
+                              (["--exclude-project", "/work"], "--exclude-project requires")):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                AGENTS.main(args)
+            self.assertIn(message, stderr.getvalue())
+
+    def test_failed_delete_call_keeps_every_copy(self):
+        gone, kept = self.chat(1), self.chat(2)
+
+        def rpc(runtime, action, ids):
+            if action == "check":
+                return {"inUse": [], "freedBytes": {}}
+            shutil.rmtree(self.state / gone)
+            raise OSError("Copilot runtime timed out")
+
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
+                patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            code, stdout, _ = self.invoke("--only", "copilot-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", stdout)
+        trash = next((self.root / ".Trash").iterdir())
+        self.assertEqual(sorted(p.name for p in trash.iterdir()), [gone, kept])
+        self.assertTrue((self.state / kept).is_dir())
+
+    @unittest.skipUnless(NODE, "node is required")
+    def test_session_helper_deletes_only_ids_the_runtime_reports_idle(self):
+        # Copilot 1.0.114 renamed forStdio to forSpawnedStdio and moved the connection to `runtime` with a `mode`.
+        sdks = {
+            "forStdio": ("options.connection", lambda runtime: {
+                "path": str(runtime / "index.js"), "workingDirectory": tempfile.gettempdir(), "useLoggedInUser": False}),
+            "forSpawnedStdio": ("options.runtime", lambda runtime: {
+                "path": str(runtime / "index.js"), "workingDirectory": tempfile.gettempdir(), "mode": "coding-agent",
+                "useLoggedInUser": False}),
+        }
+        busy, idle = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+        os.environ["PATH"] = os.path.dirname(NODE)
+        for factory, (connection, expected) in sdks.items():
+            with self.subTest(factory=factory):
+                runtime = self.root / factory
+                (runtime / "copilot-sdk").mkdir(parents=True)
+                log = self.root / f"{factory}.json"
+                (runtime / "copilot-sdk/index.js").write_text(f"""
+import fs from "node:fs";
+const calls = [];
+const save = () => fs.writeFileSync({json.dumps(str(log))}, JSON.stringify(calls));
+export const RuntimeConnection = {{ {factory}: options => options }};
+export class CopilotClient {{
+  constructor(options) {{
+    const spawned = {connection};
+    calls.push(["connect", {{ path: spawned.path,
+      workingDirectory: spawned.workingDirectory ?? options.workingDirectory, mode: options.mode,
+      useLoggedInUser: options.github?.useLoggedInUser ?? options.useLoggedInUser }}]);
+  }}
+  async start() {{}}
+  async stop() {{ save(); }}
+  rpc = {{ sessions: {{
+    checkInUse: async ({{ sessionIds }}) => {{ calls.push(["check", sessionIds]); return {{ inUse: [sessionIds[0]] }}; }},
+    bulkDelete: async ({{ sessionIds }}) => {{ calls.push(["delete", sessionIds]);
+      return {{ freedBytes: Object.fromEntries(sessionIds.map(id => [id, 1])) }}; }},
+  }} }};
+}}
+""")
+                reply = AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", [busy, idle])
+                self.assertEqual(reply, {"inUse": [busy], "freedBytes": {idle: 1}})
+                self.assertEqual(json.loads(log.read_text()), [
+                    ["connect", expected(runtime)], ["check", [busy, idle]], ["delete", [idle]]])
+                AGENTS.chat_cleanup.copilot_rpc(runtime, "check", [idle])
+                self.assertEqual(json.loads(log.read_text())[-1], ["check", [idle]])
+        with self.assertRaisesRegex(OSError, "Invalid request"):
+            AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", ["../escape"])

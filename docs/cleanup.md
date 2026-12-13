@@ -42,6 +42,321 @@ ZIP archives always include the source folder name; without a destination,
 the archive is created inside the source. `--ignore-git` excludes `.git`
 directories; otherwise Git metadata is copied too.
 
+## Inspect agent storage
+
+`clean-agents --inspect` inspects known storage paths for Copilot, Claude Code and Codex,
+including nested files. Use `clean-agents --inspect --agent copilot` to select one provider,
+or `--verbose` for paths that could not be inspected.
+Like `clean-docker --inspect`, this mode never prompts or changes data.
+`--dry-run` separately reviews Copilot extracted packages as described below.
+Only older Copilot extracted packages support cleanup; conversations do not.
+
+The report separates conversation artifacts, shared databases, installed
+packages and caches. It uses file metadata only: no conversation bodies,
+database queries or provider commands. Provider home overrides (`COPILOT_HOME`,
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are honoured; symlinks are not followed.
+Configuration, installed plugins and source/worktree folders are outside the
+scan. Missing known paths are omitted; inaccessible paths have unknown sizes.
+
+These are allocated file bytes, not a complete home inventory or a reclaim
+estimate. Claude's `projects/` includes auto memory, archived Codex conversations
+still occupy space, and shared databases are not per-session sizes. The report
+does not infer inactivity or deletion eligibility. Nothing is deleted.
+Claude uploads, legacy image caches and shell snapshots are included when
+present; provider temp-directory attachments and scratchpads are not yet inspected.
+
+### Review older chats
+
+```sh
+clean-agents --chats --older-than 30d
+clean-agents --chats --older-than 30d --protection
+clean-agents --chats --agent codex
+clean-agents --chats --older-than 30d --agent codex --verbose
+clean-agents --chats --older-than 30d --project ~/Developer/my-repo
+```
+
+`--chats` summarises saved Copilot, Claude and Codex chat metadata, including chats
+outside terminal restoration records. It never prompts, invokes providers,
+resumes, archives or deletes chats. It does not open transcript files or query
+message tables. Database snapshots temporarily copy the entire database and WAL,
+which can contain non-metadata bytes. `agent-sessions` remains the separate list
+of tracked terminal restoration records.
+
+The default is a short provider table: total discovered, dated chats matching
+the filter, unknown dates, and matching file-mtime fallbacks. Observed archived,
+pinned and named signals, and identified Codex subagent threads, are counted
+among matching chats where present; missing
+signals do not prove their absence. A bottom summary repeats totals, marks
+incomplete inspection and gives the equivalent `--verbose` command.
+
+Without `--older-than`, all dated chats match. With it, dates strictly before
+the cutoff qualify; unknown or invalid dates are counted separately and never
+classified as old. Durations use `m`, `h`, `d` or `w`.
+
+Add `--verbose` for individual matches in a date/provider/project/title table,
+with full session IDs, date sources and observed flags underneath. Unknown dates
+get their own section. Long project paths appear in full underneath the row.
+Dates use local time. No size/reclaim estimate is made.
+
+`--protection` adds a read-only terminal-record protection preview. It matches
+provider and session ID against tracked Copilot and Claude restoration records,
+including their initial and observed IDs, claims and expired records. It
+identifies live terminal records when process identity matches, without resolving
+titles from transcripts. Use `--verbose` to see the IDs and observed reasons.
+Malformed or unreadable records and unresolvable identities make the report
+incomplete and return a nonzero exit. Records do not bind an agent home, so an
+ID match is a conservative veto, not proof of shared ownership.
+
+Chats without an observed record are **unresolved**, not safe to delete. Codex
+has no tracked terminal records in `agent-sessions`; desktop sessions, untracked
+terminals, queues, schedules, children and worktrees are not cleared by this
+preview. It does not change conversations; chat cleanup rechecks records itself.
+
+### Clean up older chats
+
+```sh
+clean-agents --dry-run --only copilot-chats --older-than 30d
+clean-agents --only copilot-chats --older-than 30d
+clean-agents --only copilot-chats --older-than 30d --include-session ID
+clean-agents --dry-run --only codex-chats --older-than 30d
+clean-agents --only codex-chats --older-than 30d
+clean-agents --dry-run --only copilot-chats --older-than 30d --project .
+clean-agents --dry-run --only codex-chats --older-than 30d --project ~ --exact
+clean-agents --dry-run --only copilot-chats --older-than 30d --exclude-project ~/.dotfiles
+```
+
+`--project PATH`, repeatable, limits review and cleanup to chats whose recorded
+folder is PATH or below it; the path is matched both as given and with symlinks
+resolved. `--exact` matches only the given folders, not folders below them, for
+example `--project ~ --exact` for chats started in the home folder. Chats
+without a recorded folder are left out, and linked worktrees elsewhere (such as
+`~/Developer/worktrees`) need their own `--project`. `--exclude-project PATH`,
+also repeatable and allowed without `--project`, leaves out chats started in
+PATH or below it; `--exact` does not narrow it.
+
+`--older-than` is required. The preview lists the selected chats and counts the
+kept ones by reason; `--verbose` adds IDs and per-chat reasons. Any incomplete
+inspection changes nothing. After confirmation the plan is rebuilt, and nothing
+changes if it differs from the preview.
+
+**Copilot** selects CLI-only chats in `~/.copilot/session-state` whose newest
+`workspace.yaml` `updated_at` and `events.jsonl` modification are older than the
+cutoff. It keeps:
+
+- chats used by another client (`client_name` or `last_client_name` other than
+  `github/cli`, or VS Code files in the folder);
+- chats registered in the GitHub Copilot app (`data.db`), since native deletion
+  does not update the app;
+- chats with an `inuse.*` lock or `.hold` file, or a tracked terminal record;
+- unknown dates;
+- named chats, and chats whose transcript contains a `session.schedule_created`
+  event. Pass `--include-session ID` to select these. The transcript is only
+  scanned for that event type; nothing else is decoded or shown.
+
+Deletion goes through Copilot's own session runtime (the newest installed
+package, run with Node): `checkInUse`, then `bulkDelete` by exact ID. First,
+the selected folders are copied (APFS clones) into
+`~/.Trash/clean-agents copilot <time>`. Each ID is then checked, and a chat
+Copilot did not delete is reported. Its copy is removed only when Copilot
+reported it in use and so left it untouched; otherwise the copy stays, since a
+failed deletion may have removed part of the folder. To restore a chat, move its
+folder back to `~/.copilot/session-state`; it
+then appears in `copilot --resume` again. Copilot's search index
+(`session-store.db`) is not rebuilt, so a restored chat does not show up when
+searching across past sessions. The helper supports both the older
+Copilot SDK and the one from 1.0.114, which renamed the runtime connection.
+
+Deleting a chat also cancels any scheduled or queued work it held. That risk is
+accepted for old, inactive chats; schedule events still need `--include-session`.
+
+**Codex** archives, rather than deletes, older unarchived threads through its app
+server (`codex app-server`, from the ChatGPT app or `PATH`). Pinned and subagent
+threads and unknown dates are kept. Threads the app server reports as loaded,
+threads with queued messages, and threads whose queue cannot be read are skipped.
+The app server only sees threads it loaded itself, not ones open in the desktop
+app, so archiving relies on the age cutoff and stays reversible from Codex's
+archived chats. If the app server stops answering partway, the run stops and
+reports how many threads were archived; the thread in flight may or may not be.
+
+**Claude Code** deletes its own transcripts after `cleanupPeriodDays` (default 30)
+when a session starts; desktop sessions are kept unless
+`desktopSessionCleanupPeriodDays` is set. `--chats` reports the setting from
+`~/.claude/settings.json`; change it there rather than through `clean-agents`.
+
+Copilot's storage is not split cleanly by interface: CLI sessions can also be
+used by the standalone **GitHub Copilot app** and VS Code's Copilot CLI
+integration. The GitHub app maintains additional state in `data.db`; VS Code
+maintains its own metadata too. This does not include every kind of VS Code chat
+or the separate Microsoft Copilot app.
+
+For native batch management, GitHub documents **Settings → Sessions → Manage
+sessions** in the GitHub Copilot app, with multi-select archive/delete and
+separate working-file/history sizes. The installed UI was inspected: search,
+filters, selection controls, date/disk sorting and row Archive/Delete actions
+are present. Complete CLI-history coverage, deletion confirmation scope and
+open/scheduled-work protections remain unverified. The app can skip deletion
+confirmation depending on its settings; do not invoke Delete merely to preview
+its effects. This is not equivalent to our age-filtered report.
+See [GitHub's session-management guide](https://docs.github.com/en/copilot/how-tos/github-copilot-app/agent-sessions#managing-sessions-and-chats).
+
+Copilot merges `session-store.db` metadata with per-session `workspace.yaml`
+and local GitHub app `data.db` registrations by exact session ID in the same
+home, using the latest available `updated_at`. App entries with a non-local or
+unknown execution location, or cloud/remote ownership markers, remain separate,
+even when IDs match. Project sessions are included and labelled; totals need
+not equal independent conversations. An invalid app date makes a merged entry's
+activity unknown. App running and archive markers
+are observations, not proof of current state. Codex reads the newest numbered
+`state_*.sqlite` database's thread metadata, including archived and pinned
+threads; identifiable subagent sources are labelled, and millisecond
+`updated_at` takes precedence when available. Missing or unknown source values
+do not establish that a thread is an independent user chat. Databases
+and their WALs are copied to disposable local snapshots before read-only queries,
+so SQLite cannot create sidecars in provider storage. A changing snapshot or
+unsupported schema produces an explicit incomplete report and nonzero exit.
+
+Claude uses `projects/*/sessions-index.json` when present. Unindexed top-level
+transcripts are listed using **file modification time as a labelled fallback**,
+not inferred conversation activity. Their title and real project path remain
+unavailable; the encoded storage directory is shown without guessing how to
+decode it. Nested subagent transcripts are not inventoried. Missing titles or
+projects are explicit rather than filled from message text.
+
+Provider home overrides are honoured. Symlinks and cloud-only metadata are not
+followed/materialised. Inaccessible or malformed metadata is reported, not
+silently treated as an empty provider. Named/pinned, archived and Copilot marker
+signals are descriptive only. No claim is made that an entry is inactive:
+loaded, queued and scheduled work is not authoritatively detected, and age is
+never deletion eligibility.
+
+`--chats` cannot be combined with storage inspection, package preview or removal
+flags. It does not expand the dotfiles skill's supported command subset.
+
+### CLI and app coverage
+
+The goal is to cover CLI and app history for all three agents. The current
+command is **a local metadata inventory, not a complete account inventory**.
+An app can show local, remote and cloud conversations in the same list.
+
+| Surface | Storage and current report coverage |
+|---|---|
+| Copilot CLI, GitHub app, VS Code Copilot CLI integration | Runtime history and GitHub app `data.db` session registrations in the configured home are inventoried. Local registrations are reconciled by ID; non-local or unknown locations remain separate. This does not inventory all app lifecycle data, other editor stores or cloud-only history. |
+| Codex CLI and app/editor clients using the same local home | The configured Codex home's thread database is inventoried, including archived threads. Identifiable subagent threads are labelled; client origin is not an exclusive ownership label. Totals are not counts of independent user chats. Remote homes and cloud-only histories are not enumerated. |
+| Ordinary ChatGPT chats / Work history in the OpenAI app | Not established by scanning Codex's local thread database. The installed app may present these alongside Codex features; an app name does not prove shared history. |
+| Claude Code CLI | The configured Claude Code home's project metadata/transcript file dates are inventoried. This does not inventory every Claude desktop session. |
+| Claude desktop Code | The installed app implements a separate account/organization-scoped `claude-code-sessions` store, CLI-session bindings and remote-control identities. That app store is not currently scanned; shared transcripts must not be double-counted when support is added. |
+| Claude local/legacy Cowork | The installed app has an account/organization-scoped `local-agent-mode-sessions` store and local/VM artifacts. These are not inventoried. Their existence does not establish a complete or current cloud history. |
+| Claude ordinary chats and newer cloud Cowork | Account-backed history is outside the local report. Anthropic documents a staged rollout merging chat and Cowork, so coverage must account for both legacy local storage and cloud-backed conversations. |
+
+Claude Code's documented default retention is 30 days, but transcripts started
+or most recently continued in desktop/Cowork are normally exempt.
+`desktopSessionCleanupPeriodDays` supplies a separate ceiling (default `0`:
+no ceiling), with managed/HIPAA exceptions. These are documented defaults,
+not a determination of this machine's effective policy. Project purge is not
+an age-filtered alternative: it also deletes project memory/configuration.
+
+For ordinary Claude conversations, Anthropic documents **Recents → View all →
+select conversations → Delete Selected**. This is native account-history batch
+management, not local cache removal. It has not been UI-tested here, nor has
+its coverage of every Cowork rollout been established.
+
+Future discovery should identify a conversation by provider, storage host/home
+and native ID, then record explicit app/CLI/cloud aliases where available.
+Never deduplicate by title or project alone, equate a migrated/imported copy
+with its source, or infer a cloud deletion from removal of local files.
+Open/restorable sessions, queues, schedules, child/fork references and app-owned
+worktrees need independent protection. `--protection` cross-checks
+`agent-sessions` terminal records only; it is not an authoritative activity check.
+
+The installed Claude local session serializer includes fields such as prompt
+recents, summaries and account information alongside session IDs. No safe
+metadata-only projection has been verified, so those app records are not opened.
+A synthetic experiment can read the initial Code-session ID fields without
+reading later values, but cannot establish activity, remote/imported identity or
+safe deduplication: those fields occur later in the record. It is not used by
+the report. Identical prefixes can also hide malformed or conflicting later
+fields; shortened app directory names are not unique account or session IDs.
+The installed app's own discovery code parses whole session records, not a
+metadata-only projection. Third-party Claude Desktop has a separate `Claude-3p` data root;
+its Code transcripts may still share the normal Claude Code store.
+Anthropic documents a [Compliance API for Enterprise](https://platform.claude.com/docs/en/manage-claude/compliance-sessions)
+with local and remote session listing, and a separate
+[metadata-only chat list](https://platform.claude.com/docs/en/manage-claude/compliance-content-data).
+It requires a scoped compliance key and has coverage exclusions, including
+Claude Code cloud sessions; no authenticated enumeration has been performed.
+Individuals can request a [Claude data export](https://support.claude.com/en/articles/9450526-export-your-claude-data),
+which includes conversation content, not just metadata. GitHub documents that
+[cloud agent sessions can be archived but not deleted](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/manage-and-track-agents#archive-sessions).
+ChatGPT offers an [account export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data)
+for eligible accounts; its coverage of Codex cloud tasks has not been established.
+
+Sources: [Claude application data and retention](https://code.claude.com/docs/en/claude-directory.md#application-data),
+[Claude desktop sessions](https://code.claude.com/docs/en/desktop.md#manage-sessions),
+[Claude chat/Cowork rollout](https://support.claude.com/en/articles/16761823),
+[Claude bulk conversation deletion](https://privacy.claude.com/en/articles/11117329-how-can-i-delete-or-rename-a-conversation),
+[Codex app-server](https://learn.chatgpt.com/docs/app-server)
+and [OpenAI app history distinctions](https://learn.chatgpt.com/docs/projects).
+
+### Clean older Copilot packages
+
+```sh
+clean-agents --dry-run
+clean-agents --dry-run --only copilot-packages --keep-version 1.0.104
+clean-agents --only copilot-packages
+```
+
+The preview identifies older recognised packages for offline cleanup.
+It reads package manifests and metadata, not conversation bodies or configuration,
+and does not invoke Copilot, prompt, install, rename or delete anything.
+`--inspect` remains metadata-only and cannot be combined with package-plan flags.
+The package proposal supports only Copilot; Claude, Codex, plugins, marketplace
+checkouts, SDK caches and Homebrew/app-owned runtimes remain outside it.
+
+The plan searches the roots used by the inspected macOS loader:
+`$COPILOT_PKG_CACHE_HOME/pkg`, `$COPILOT_CACHE_HOME/pkg`,
+`~/Library/Caches/copilot/pkg`, `${XDG_CACHE_HOME:-~/.cache}/copilot/pkg`,
+`$COPILOT_HOME/pkg` and `~/.copilot/pkg`, deduplicating identical paths.
+Only `universal` and `darwin-arm64` stable-version directories with matching
+`@github/copilot` manifests and an `index.js` entry point are recognised.
+Symlinks, cloud-only files, unknown layouts, staging entries and packages that
+change during inspection are reported as unknown, with an unsuccessful exit
+status. The loader's `pkg/tmp` extraction workspace is not inspected.
+Allocated bytes are not guaranteed reclaimed space.
+
+The retention policy keeps the newest two stable versions
+in each root/architecture, every repeated `--keep-version VERSION`, stable
+`COPILOT_CLI_VERSION` overrides, and packages named by the current distribution
+override. Packages with `.hold` or `inuse.*` entries are conservatively retained;
+even stale-looking markers do not prove inactivity. Supply explicit protections
+for versions selected elsewhere with `copilot --prefer-version`; the plan does
+not read other shells or launcher configuration. The inspected launcher falls
+back to its bundled version when a preferred cached version is absent.
+
+The architecture's `.session-operation-locks` directory is preserved. Only
+empty, regular `<stable-version>.lock` files are recognised there; unexpected
+entries block cleanup. Those files persist after unlocking, so their presence
+alone does not pin a package. The open-file check covers the lock directory
+as well as installed packages.
+
+`clean-agents --only copilot-packages` previews targets, checks processes and
+open files, and asks for single-key `[y/N]` confirmation. Close all Copilot
+sessions, background hosts and updates first. **Do not launch Copilot or start
+an update until the command finishes.** An agent running in Copilot cannot
+clean its own package installation.
+
+The command refuses detected Copilot processes, open package files, failed
+activity checks and incomplete inventory. It rechecks activity, the inventory
+and exact file identities after confirmation, then activity again before each
+package removal. Deletion is anchored to opened directories and never follows
+cached links; a detected change fails explicitly. Earlier removals can remain
+if a later package fails.
+
+This is an offline-use contract, not a provider lock: process/open-file checks
+cannot prevent a new launch or updater between checking and removal. Custom
+launchers and pins in other shells must be protected explicitly. Do not use
+this command where you cannot keep other Copilot users and updates stopped.
+No live package deletion has been used for validation; removal tests use fixtures.
+
 ## Clean Docker storage
 
 `clean-docker --inspect` shows Docker storage and inspection guidance.

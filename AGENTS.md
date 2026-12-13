@@ -22,6 +22,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/agent_awake.py` | Shared agent-awake paths and the wake-request API used by `codex-resume` |
 | `scripts/agent-sessions.py` | Read-only table of tracked terminal sessions, their titles and restoration status; invoked by `agent-sessions` |
 | `scripts/lib/agent_sessions.py` | Shared agent session paths, title lookup and reverse transcript readers, used by `agent-sessions` and `agent-awake` |
+| `scripts/lib/agent_chats.py` | Read-only saved-chat metadata for `clean-agents --chats` |
 | `scripts/lib/processes.py` | Strict process metadata snapshot shared by agent activity tracking, session reporting and cleanup; callers retain their own failure policy |
 | `scripts/roadmaps.py` | Summary of due and in-progress items across the roadmaps listed in `~/.config/dotfiles/roadmap-paths`; `--check` and `--sync` use the roadmap skill's `roadmap.py`. Invoked by `roadmaps` |
 | `scripts/skill-evals.py` | Run repo-authored skill evals in isolated Copilot CLI sessions with and without the skill, and with `--grade` grade and compare the arms; results go to `~/.cache/dotfiles/skill-evals/`. Without a skill it lists cases. Development script, no alias; see [docs/agent-skills.md](docs/agent-skills.md) |
@@ -79,6 +80,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/run-tests.py` | Runs `scripts/tests` in parallel batches and fails on skips or missing tests. Development script, no alias |
 | `scripts/lib/clean-targets.sh` | Shared generated-artifact lists and matching patterns for cleanup, clean-copy, repository-audit, and branch-pruning scripts |
 | `scripts/lib/filesystem.py` | Shared cloud-safe filesystem metadata, sizing, cache paths and report warnings, used by file reports and cleanup commands |
+| `scripts/lib/agent_storage.py` | Metadata-only agent storage locations, symlink- and cloud-safe metadata reads and the `clean-agents --inspect` report |
 | `scripts/search.py` | Ripgrep-backed search that skips clean targets and shortens long lines |
 | `scripts/symlink.py` | Create a symbolic link to an existing folder with an absolute target; never replace an existing destination |
 | `scripts/zoxide-command.py` | Shared zoxide lookup for `zla`, `zcode`, `zopen` and `zfork` |
@@ -92,9 +94,12 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/command-line-tools.sh` | Command Line Tools check (via `brew doctor`) and update through Software Update; used by `update.sh` and `audit.sh` |
 | `scripts/lib/output.sh`, `scripts/lib/output.py` | Shared terminal output style for Bash and Python scripts; `scripts/tests/test_output.py` checks both print the same bytes. See [docs/writing-scripts.md](docs/writing-scripts.md) |
 | `scripts/files.py` | Read-only `files` reports: counts, large, changed, sizes, empty, types, duplicates, developer caches and leftovers. See [docs/files.md](docs/files.md) |
+| `scripts/clean-agents.py` | Agent storage inspection and confirmed cleanup of older Copilot packages and, with `--only`, older Copilot and Codex chats; keeps anything in use or pinned. See [docs/cleanup.md](docs/cleanup.md) |
+| `scripts/lib/codex_app_server.py` | Shared client for `codex app-server` (JSON-RPC over stdio), used by `codex-resume` and `clean-agents` |
+| `scripts/lib/chat_cleanup.py` | Plans and applies confirmed chat cleanup for `clean-agents`; keeps in-use, named, scheduled, pinned and subagent chats |
+| `scripts/lib/copilot-sessions.mjs` | Node bridge to the installed Copilot runtime's session API: `checkInUse` and exact-ID `bulkDelete`, reading a JSON request on stdin |
 | `scripts/clean-caches.py` | Global cache cleanup for explicitly selected caches after confirmation; never touches agent, Docker or temp storage. Invoked by `clean-caches` |
 | `scripts/prune-age.py` | Retention-age check for `prune-branches --older-than` |
-| `scripts/lib/codex_app_server.py` | Shared client for `codex app-server` (JSON-RPC over stdio), used by `codex-resume` |
 | `scripts/lib/file_sizes.py` | Native macOS `getattrlistbulk` directory reader used by `files sizes`; batches file-byte metadata without per-file stat calls or compiled helpers |
 | `scripts/lib/pm-utils.sh` | Shared package-manager duration and configuration parsing helpers, also used by repository audit |
 | `scripts/lib/cache_cleaners.py` | Shared configured cache discovery, native cleaners and cleanup previews, used by `files caches --include-configured` and `clean-caches` |
@@ -125,12 +130,12 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 - **After installing or removing skills** via `npx skills` — run `bash scripts/audit-skills.sh --fix-symlinks` to sync symlinks across all preferred agent providers
 - **Repo-authored skills** belong in `agents/skills/` and are linked with `bash scripts/sync-agent-skills.sh`. Existing names are conflicts and must never be overwritten automatically.
 - **Skill command reuse** — repo-authored skills may use this repository's commands instead of duplicating their logic. Only skills explicitly intended for standalone distribution must avoid dotfiles dependencies. Reuse does not expand the task's execution, network or change permissions; report missing tools and access failures instead of installing tools or bypassing restrictions.
+- **Integrations with other tools' internals** — code that relies on another tool's internal API, file format or undocumented behaviour (such as Copilot's SDK or Codex's app server) gets a read-only row in the [tool updates review's live checks](roadmap/tool-updates-review.md#live-checks); remove the row when the integration goes. Unit tests use fakes and cannot notice upstream changes.
+- **Agent learning loop** — when a substantive correction or failed check reveals a reusable agent mistake, fix the durable layer: a behavior test/check, repository instruction, or skill; add a focused skill eval when the failure concerns a skill. Keep only the generalized failure pattern, not private conversation transcripts. See [the skill eval and feedback loop](docs/agent-skills.md#eval-and-feedback-loop); defer out-of-scope work to the roadmap.
 - **Command guidance** stays in `agents/skills/dotfiles/`, one reference file per command; other skills may consult those references. The `dotfiles` skill itself still loads only when the user says "dotfiles", and runs a command only on a direct request, previewing before any change.
 - **Repo-authored skills must support repositories with and without a remote** — where a skill compares against the default branch, use the remote-tracking ref (e.g. `origin/main`) when a remote exists, and the local default branch in local-only repositories.
 - **Global agent instructions** belong in `agents/AGENTS.md`, never in a tool-specific global file. Keep it short and free of repository-specific rules.
 - **Skills owned by another repository** stay in that repository; list its skill directory as `~/path` in `agents/skills/sources.txt` instead of copying the skill here.
-- **Integrations with other tools' internals** — code that relies on another tool's internal API, file format or undocumented behaviour (such as Copilot's SDK or Codex's app server) gets a read-only row in the [tool updates review's live checks](roadmap/tool-updates-review.md#live-checks); remove the row when the integration goes. Unit tests use fakes and cannot notice upstream changes.
-- **Agent learning loop** — when a substantive correction or failed check reveals a reusable agent mistake, fix the durable layer: a behavior test/check, repository instruction, or skill; add a focused skill eval when the failure concerns a skill. Keep only the generalized failure pattern, not private conversation transcripts. See [the skill eval and feedback loop](docs/agent-skills.md#eval-and-feedback-loop); defer out-of-scope work to the roadmap.
 - **Cross-machine third-party skills** belong in `agents/skills/skills.txt`; machine-specific skills remain installed locally and must not be added to the manifest.
 - **To suppress audit warnings** — add entries to `~/.config/dotfiles/audit-ignore` with format `category:name` (e.g. `brew:tool`, `home:.config/dir`, `skills:dirname`). The file is machine-specific and outside Git.
 

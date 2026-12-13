@@ -343,6 +343,30 @@ copy-clean ../project-copy
 See [project cleanup and copying](docs/cleanup.md#clean-and-copy-projects)
 for age filters, exclusions, ZIP options and space measurements.
 
+## Inspect agent storage
+
+`clean-agents --inspect` reports known Copilot, Claude Code and Codex storage
+using file metadata only. `clean-agents --chats --older-than 30d` summarises saved
+chats by provider, with unknown dates separate; add `--verbose` for individual
+chats. It includes local Copilot app registrations, but app and cloud coverage
+is incomplete. Add `--protection` to cross-check tracked terminal restoration
+records; other activity and schedules remain unresolved. No conversations are
+changed. `clean-agents --dry-run --only copilot-chats --older-than 30d` previews
+older Copilot CLI chats; without `--dry-run` they are deleted through Copilot
+after confirmation, with a copy in the Trash. In-use, app-registered, tracked,
+named and scheduled chats are kept. `--only codex-chats` archives older Codex
+threads instead; Claude Code cleans up its own transcripts. `--project PATH`
+limits either to chats started in that folder or below it; add `--exact` for
+that folder only. `--exclude-project PATH` leaves a folder and everything below
+it out.
+`clean-agents --dry-run` previews older Copilot packages.
+`clean-agents --only copilot-packages` removes them after confirmation, keeping
+the newest two per root/architecture and protected versions. Close Copilot first
+and keep it closed throughout; use `--keep-version VERSION` for custom pins.
+
+See [agent storage inspection](docs/cleanup.md#inspect-agent-storage) for
+provider selection, scope and limitations.
+
 ## Clean Docker storage
 
 `clean-docker` inspects storage or cleans explicitly selected build cache and

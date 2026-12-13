@@ -211,6 +211,7 @@ wipe() { bash "$HOME/.dotfiles/scripts/wipe.sh" "$@"; }
 files() { python3 "$HOME/.dotfiles/scripts/files.py" "$@"; }
 clean-caches() { python3 "$HOME/.dotfiles/scripts/clean-caches.py" "$@"; }
 clean-docker() { python3 "$HOME/.dotfiles/scripts/clean-docker.py" "$@"; }
+clean-agents() { python3 "$HOME/.dotfiles/scripts/clean-agents.py" "$@"; }
 
 
 # Repository triage — Git signals for all languages; extra checks for JS/TS
