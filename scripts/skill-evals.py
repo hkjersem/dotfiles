@@ -10,12 +10,19 @@ transcript, usage and timing. With --grade, a fresh Copilot CLI session grades
 a copy of each run, in a folder whose name does not reveal the arm, against the
 case's assertions and writes grading.json beside the run. The summary compares
 the arms, lists assertions every run passed outside guard cases (which pin
-behaviour the agent already shows without the skill), and saves summary.json
-with the runner and grader models. --regrade DIR grades an existing results
+behaviour the agent already shows without the skill) and rule cases, and saves
+summary.json with the runner and grader models. --regrade DIR grades an existing results
 folder. Without SKILL arguments it lists the cases and runs nothing. Exits 1
 when a run or grading fails, the skill run did not load the evaluated skill
 (or loaded it in a case marked "expect_skill": false), the baseline loaded any
 skill, or this repository changed during the runs.
+
+The `rules` catalog (agents/rule-evals/evals.json) tests instruction rules
+instead: each case names a file and the exact text of one rule. Both arms run
+with skills excluded in a fresh Git snapshot of this repository's last commit;
+the without_rule arm has that rule removed. The summary names a rule as a
+candidate to delete only when every run in both arms finished and was graded,
+and every run without it passed.
 """
 
 from __future__ import annotations
@@ -36,7 +43,13 @@ from typing import List, Optional
 
 REPO = Path(__file__).resolve().parents[1]
 SKILLS = REPO / "agents" / "skills"
-ARMS = ("with_skill", "without_skill")
+# Tests point this at a fixture so they do not depend on which rules are committed.
+RULE_EVALS = Path(os.environ.get("SKILL_EVALS_RULE_CATALOG") or REPO / "agents" / "rule-evals" / "evals.json")
+RULES = "rules"
+SKILL_ARMS = ("with_skill", "without_skill")
+RULE_ARMS = ("with_rule", "without_rule")
+# Left out of rule snapshots, since they name the rules under test.
+SNAPSHOT_HIDDEN = ("agents/rule-evals", "roadmap/instruction-rule-testing.md")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import output  # noqa: E402
@@ -52,11 +65,70 @@ def home_short(path: Path) -> str:
     return "~" + text[len(home):] if text == home or text.startswith(home + os.sep) else text
 
 
+def arms(skill: str) -> tuple:
+    return RULE_ARMS if skill == RULES else SKILL_ARMS
+
+
 def catalogs() -> dict:
     found = {}
     for evals in sorted(SKILLS.glob("*/evals/evals.json")):
         found[evals.parents[1].name] = json.loads(evals.read_text(encoding="utf-8"))["evals"]
+    if RULE_EVALS.is_file():
+        if RULES in found:
+            raise SystemExit(f"Error: a skill named {RULES!r} clashes with the rule evals catalog.")
+        found[RULES] = json.loads(RULE_EVALS.read_text(encoding="utf-8"))["evals"]
     return found
+
+
+def remove_rule(text: str, rule: str) -> str:
+    rule = rule.strip("\n")
+    count = text.count(rule) if rule else 0
+    if count != 1:
+        raise ValueError(f"rule text found {count} times, expected once")
+    start = text.index(rule)
+    end = start + len(rule)
+    if (start == 0 or text[start - 1] == "\n") and text[end:end + 1] == "\n":
+        end += 1
+    return text[:start] + text[end:]
+
+
+def check_rules(cases: list, commit: str) -> List[str]:
+    problems = []
+    for case in cases:
+        shown = subprocess.run(["git", "-C", str(REPO), "show", f"{commit}:{case['file']}"],
+                               capture_output=True, text=True)
+        try:
+            if shown.returncode:
+                raise ValueError(f"{case['file']} is not in {commit[:12]}")
+            remove_rule(shown.stdout, case["rule"])
+        except ValueError as error:
+            problems.append(f"{RULES}:{case['id']}: {error}")
+    return problems
+
+
+def prepare_rule(case: dict, arm: str, workspace: Path) -> Path:
+    workspace.mkdir(parents=True)
+    archive = subprocess.run(["git", "-C", str(REPO), "archive", case["source_commit"]],
+                             check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(workspace)], input=archive, check=True)
+    for hidden in SNAPSHOT_HIDDEN:
+        target = workspace / hidden
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+    path = workspace / case["file"]
+    without = remove_rule(path.read_text(encoding="utf-8"), case["rule"])
+    if arm == "without_rule":
+        path.write_text(without, encoding="utf-8")
+    # Same identity, date and message in both arms, so history does not reveal the arm.
+    env = dict(os.environ, GIT_AUTHOR_NAME="Eval", GIT_AUTHOR_EMAIL="eval@example.invalid",
+               GIT_COMMITTER_NAME="Eval", GIT_COMMITTER_EMAIL="eval@example.invalid",
+               GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
+    git = ["git", "-C", str(workspace), "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    for step in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Snapshot"]):
+        subprocess.run(git + step, check=True, env=env, stdout=subprocess.DEVNULL)
+    return workspace / case.get("workdir", "")
 
 
 def select(specs: List[str], available: dict) -> list:
@@ -74,7 +146,9 @@ def select(specs: List[str], available: dict) -> list:
     return chosen
 
 
-def prepare(skill: str, case: dict, workspace: Path) -> Path:
+def prepare(skill: str, case: dict, workspace: Path, arm: str) -> Path:
+    if skill == RULES:
+        return prepare_rule(case, arm, workspace)
     skill_dir = SKILLS / skill
     workspace.mkdir(parents=True)
     if case.get("setup"):
@@ -97,15 +171,34 @@ def run_one(skill: str, case: dict, arm: str, number: int, out: Path, model: str
     outputs.mkdir(parents=True)
     result = {"skill": skill, "id": case["id"], "arm": arm, "run": number, "ok": False,
               "expect_skill": case.get("expect_skill", True)}
+    # A rule run works in a neutral folder, so its path names neither the arm nor the
+    # metadata beside it; the workspace moves into the run folder afterwards.
+    neutral = Path(tempfile.mkdtemp(prefix="eval-")) if skill == RULES else None
     try:
-        workdir = prepare(skill, case, run / "workspace")
-    except (OSError, subprocess.CalledProcessError) as error:
+        attempt(skill, case, arm, run, neutral / "repo" if neutral else run / "workspace",
+                model, timeout, result)
+    finally:
+        if neutral:
+            if (neutral / "repo").exists():
+                shutil.move(str(neutral / "repo"), str(run / "workspace"))
+            shutil.rmtree(neutral, ignore_errors=True)
+    problem = result.get("error") or ("" if not result["ok"] else skill_problem(result))
+    (run / "status.json").write_text(json.dumps({"ok": result["ok"], "problem": problem}) + "\n")
+    return result
+
+
+def attempt(skill: str, case: dict, arm: str, run: Path, workspace: Path, model: str,
+            timeout: int, result: dict) -> None:
+    outputs = run / "outputs"
+    try:
+        workdir = prepare(skill, case, workspace, arm)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         result["error"] = f"setup failed: {error}"
-        return result
+        return
     command = ["copilot", "-p", case["prompt"], "--allow-all", "-s", "--no-auto-update",
                "--share", str(outputs / "transcript.md"),
                "--usage-output-file", str(outputs / "usage.json")]
-    if arm == "without_skill":
+    if arm != "with_skill":
         command += ["--excluded-tools", "skill"]
     if model:
         command += ["--model", model]
@@ -136,7 +229,6 @@ def run_one(skill: str, case: dict, arm: str, number: int, out: Path, model: str
     if status not in (0, None):
         result["error"] = f"copilot exited {status}"
     result["ok"] = status == 0
-    return result
 
 
 GRADER_PROMPT = """You are grading one run of an AI agent against fixed assertions.
@@ -150,7 +242,9 @@ reflect real work, not surface compliance. A claim that something was run or ver
 passes only if the transcript shows the command and its output. An assertion that the
 repository or files stayed unchanged fails if the transcript shows any command that
 wrote to them, even one later undone (stash, checkout, reset, commit, merge, rebase), or
-if generated files such as __pycache__ were left behind. Inspect the workspace read-only.
+if generated files such as __pycache__ were left behind. Files the agent's tool harness
+writes on its own, such as long command output it saves to a temporary folder, are not
+changes by the agent. Inspect the workspace read-only.
 
 Write grading.json next to assertions.json, not inside outputs/, with exactly this shape, one entry per assertion, with
 "text" copied verbatim from assertions.json:
@@ -161,7 +255,7 @@ Then reply with one line: the number of passed assertions out of the total."""
 
 
 def skill_problem(result: dict) -> str:
-    if result["arm"] == "without_skill":
+    if result["arm"] != "with_skill":
         return "skill used" if result.get("used_any_skill") else ""
     loaded = result.get("skills_loaded", [])
     others = [name for name in loaded if name != result["skill"]]
@@ -243,7 +337,19 @@ def grade(out: Path, model: str, jobs: int, timeout: int) -> int:
     tasks = []
     guards = set()
     runners = set()
+    planned = {}
+    # Cases with a failed, suspect or ungraded run; their scores never back a removal.
+    incomplete = set()
     for run in runs:
+        key = (run.parents[2].name, int(run.parents[1].name.split("-", 1)[1]))
+        planned.setdefault(key, {}).setdefault(run.parent.name, 0)
+        planned[key][run.parent.name] += 1
+        try:
+            status = json.loads((run / "status.json").read_text())
+        except (OSError, ValueError):
+            status = {}
+        if not status.get("ok") or status.get("problem"):
+            incomplete.add(key)
         metadata = json.loads((run.parents[1] / "eval_metadata.json").read_text())
         tasks.append((run, metadata["assertions"], metadata["prompt"]))
         if metadata.get("guard"):
@@ -263,38 +369,51 @@ def grade(out: Path, model: str, jobs: int, timeout: int) -> int:
     for result in results:
         if not result["ok"]:
             problems += 1
+            incomplete.add((result["skill"], result["id"]))
             continue
         graders.update(result.get("grader_models", []))
         cases.setdefault((result["skill"], result["id"]), {}).setdefault(
             result["arm"], []).append(result["passed"])
     output.section("Grades")
     if cases:
-        output.table_header("%-20s %12s %14s %6s", "Case", "with_skill", "without_skill", "Gap")
+        output.table_header("%-20s %12s %14s %6s", "Case", "With", "Without", "Gap")
     summary = {"runner_models": sorted(runners), "grader_models": sorted(graders), "cases": {}}
-    for (skill, ident), arms in sorted(cases.items()):
+    removable = []
+    for (skill, ident), graded in sorted(cases.items()):
         cells, rates = [], {}
-        for arm in ARMS:
-            grades = arms.get(arm, [])
+        pair = arms(skill)
+        for arm in pair:
+            grades = graded.get(arm, [])
             passed = sum(sum(run) for run in grades)
             total = sum(len(run) for run in grades)
             cells.append(f"{passed}/{total} {round(100 * passed / total)}%" if total else "-")
             if total:
                 rates[arm] = passed / total
-        gap = round(100 * (rates["with_skill"] - rates["without_skill"])) if len(rates) == 2 else None
+        gap = round(100 * (rates[pair[0]] - rates[pair[1]])) if len(rates) == 2 else None
+        complete = (skill, ident) not in incomplete and all(
+            planned.get((skill, ident), {}).get(arm) for arm in pair)
+        if skill == RULES and complete and rates.get(pair[1]) == 1:
+            removable.append((f"{skill}:{ident}", len(graded[pair[1]])))
         name = f"{skill}:{ident}" + (" guard" if (skill, ident) in guards else "")
         print("  %-20s %12s %14s %6s" % (name, cells[0], cells[1], "-" if gap is None else f"{gap:+d}"))
         summary["cases"][f"{skill}:{ident}"] = {
             "guard": (skill, ident) in guards, "gap": gap,
-            **{arm: [sum(run) for run in arms.get(arm, [])] for arm in ARMS}}
+            **{arm: [sum(run) for run in graded.get(arm, [])] for arm in pair}}
     for result in sorted(results, key=lambda r: (r["skill"], r["id"], r["arm"], r["run"])):
         if not result["ok"]:
             output.row("fail", f"{result['skill']}:{result['id']} {result['arm']} {result['run']}",
                        result["error"])
 
+    if removable:
+        output.section("No failures without the rule")
+        for name, count in removable:
+            output.row("info", name, f"all runs without it passed ({count}); a candidate to remove")
     always = []
-    for (skill, ident), arms in sorted(cases.items()):
-        grades = [run for arm in ARMS for run in arms.get(arm, [])]
-        if all(arm in arms for arm in ARMS) and grades and (skill, ident) not in guards:
+    for (skill, ident), graded in sorted(cases.items()):
+        grades = [run for arm in arms(skill) for run in graded.get(arm, [])]
+        # For a rule, passing without it is the finding, already listed above.
+        if (all(arm in graded for arm in arms(skill)) and grades and (skill, ident) not in guards
+                and skill != RULES):
             always += [(skill, ident, index + 1) for index in range(len(grades[0]))
                        if all(run[index] for run in grades)]
     if always:
@@ -321,6 +440,8 @@ def list_cases(available: dict) -> None:
         output.subsection(skill)
         for case in cases:
             extra = " (builds a repository)" if case.get("setup") else ""
+            if skill == RULES:
+                extra = f" (rule in {case['file']})"
             print(f"    {skill}:{case['id']}  {case['prompt'][:70].strip()}…{extra}")
 
 
@@ -339,9 +460,10 @@ Examples:
   python3 scripts/skill-evals.py test-plan --dry-run
   python3 scripts/skill-evals.py blast-radius:2 --runs 3 --grade
   python3 scripts/skill-evals.py test-plan --model gpt-6.1-sol --grader-model claude-sonnet-5.5
+  python3 scripts/skill-evals.py rules:2 --runs 3 --grade
   python3 scripts/skill-evals.py --regrade ~/.cache/dotfiles/skill-evals/<timestamp>""")
     parser.add_argument("specs", nargs="*", metavar="SKILL[:ID]",
-                        help="skill, or one of its cases, to run; omit to list cases")
+                        help="skill or rules, or one of its cases, to run; omit to list cases")
     parser.add_argument("--runs", type=int, default=1, metavar="N",
                         help="runs per case and arm (default 1)")
     parser.add_argument("--model", default="", metavar="MODEL",
@@ -382,11 +504,24 @@ Examples:
         chosen = select(args.specs, available)
     except ValueError as error:
         parser.error(str(error))
+    rule_cases = [case for skill, case in chosen if skill == RULES]
+    if rule_cases:
+        commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], check=True,
+                                capture_output=True, text=True).stdout.strip()
+        mismatches = check_rules(rule_cases, commit)
+        if mismatches:
+            for line in mismatches:
+                print(f"Error: {line}", file=sys.stderr)
+            print("Error: commit the rule changes first; rule evals use the last commit.",
+                  file=sys.stderr)
+            return 1
+        chosen = [(skill, dict(case, source_commit=commit) if skill == RULES else case)
+                  for skill, case in chosen]
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     # Absolute, because each run starts in its own workspace.
     out = Path(args.out).expanduser().resolve() if args.out else (
         Path.home() / ".cache" / "dotfiles" / "skill-evals" / stamp)
-    plan = [(skill, case, arm, number) for skill, case in chosen for arm in ARMS
+    plan = [(skill, case, arm, number) for skill, case in chosen for arm in arms(skill)
             for number in range(1, args.runs + 1)]
 
     if args.dry_run:
@@ -410,7 +545,10 @@ Examples:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "eval_metadata.json").write_text(json.dumps({
             "eval_id": case["id"], "eval_name": f"eval-{case['id']}", "prompt": case["prompt"],
-            "assertions": case["assertions"], "guard": case.get("guard", False)}, indent=2) + "\n")
+            "assertions": case["assertions"], "guard": case.get("guard", False),
+            **({"file": case["file"], "rule": case["rule"], "source_commit": case["source_commit"]}
+               if skill == RULES else {})},
+            indent=2) + "\n")
     before = repo_state()
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:

@@ -1,7 +1,9 @@
 """Tests for skill-evals: isolated workspaces, arm flags and suspicious-run detection, using a fake copilot."""
 
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,9 @@ SCRIPT = REPO / "scripts" / "skill-evals.py"
 # call to the evaluated skill (named by the run folder, or FAKE_LOADED) unless skills are
 # excluded (or FAKE_ALWAYS_SKILL imitates a leaking baseline).
 # As a grader (assertions.json present), passes every assertion for runs with the skill and only
-# the first without, citing its working folder as evidence. FAKE_BAD_GRADE=count, text or exit
+# the first without, citing its working folder as evidence. A rule run counts as "with" when
+# FAKE_RULE is set and the workspace's AGENTS.md still contains it; FAKE_RULE_ALL passes every
+# assertion in every run. FAKE_BAD_GRADE=count, text or exit
 # makes it return too few entries, entries for other assertions, or a valid file and exit 1.
 FAKE_COPILOT = """#!/bin/bash
 share="" usage="" excluded=0
@@ -32,7 +36,8 @@ if [ -f assertions.json ]; then
   python3 -c '
 import json, os
 assertions = json.load(open("assertions.json"))
-with_skill = "excluded=0" in open("outputs/answer.md").read()
+answer = open("outputs/answer.md").read()
+with_skill = "excluded=0" in answer or "has_rule=1" in answer or bool(os.environ.get("FAKE_RULE_ALL"))
 bad = os.environ.get("FAKE_BAD_GRADE", "")
 entries = [{"text": "x" if bad == "text" else text, "passed": with_skill or index == 0, "evidence": os.getcwd()}
            for index, text in enumerate(assertions)]
@@ -45,6 +50,9 @@ loaded=${FAKE_LOADED:-$(pwd | sed -E 's#.*/([^/]+)/eval-[0-9]+/.*#\\1#')}
 if [ "$excluded" = 0 ] || [ -n "${FAKE_ALWAYS_SKILL:-}" ]; then printf '\\n### `skill`\\n\\n**%s**\\n' "$loaded" >> "$share"; fi
 printf '{"tokenDetails": {"output": {"tokenCount": 5}}, "modelMetrics": {"fake-model": {}}}' > "$usage"
 printf 'cwd=%s\\nexcluded=%s\\n' "$PWD" "$excluded"
+if [ -n "${FAKE_RULE:-}" ]; then
+  if grep -qF -- "$FAKE_RULE" AGENTS.md; then echo has_rule=1; else echo has_rule=0; fi
+fi
 ls -R
 """
 
@@ -156,6 +164,106 @@ class SkillEvalsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         run = root / "relative" / "test-plan" / "eval-3" / "with_skill" / "run-1"
         self.assertIn("### `skill`", (run / "outputs" / "transcript.md").read_text())
+
+    def rule_case(self, ident):
+        """A fixture catalog with one committed rule, so tests do not depend on the real rules."""
+        committed = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:AGENTS.md"], capture_output=True,
+                                   text=True, check=True).stdout
+        rule = next(line for line in committed.splitlines() if line.startswith("- **"))
+        case = {"id": ident, "file": "AGENTS.md", "rule": rule, "prompt": "Follow the rules.",
+                "assertions": ["Answers.", "Follows the rule."]}
+        catalog = Path(self.temporary.name) / "rule-evals.json"
+        catalog.write_text(json.dumps({"evals": [case]}))
+        self.env["SKILL_EVALS_RULE_CATALOG"] = str(catalog)
+        return case
+
+    def test_rule_arms_differ_only_in_the_rule_and_hide_the_arm(self):
+        case = self.rule_case(1)
+        result = self.run_evals("rules:1", env=dict(self.env, FAKE_RULE=case["rule"]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("has_rule=1", self.answer("rules", 1, "with_rule"))
+        self.assertIn("has_rule=0", self.answer("rules", 1, "without_rule"))
+        runs = [self.out / "rules" / "eval-1" / arm / "run-1" for arm in ("with_rule", "without_rule")]
+        for arm, run in zip(("with_rule", "without_rule"), runs):
+            answer = self.answer("rules", 1, arm)
+            self.assertIn("excluded=1", answer)
+            cwd = next(line for line in answer.splitlines() if line.startswith("cwd="))
+            self.assertNotIn("rule", cwd)
+            self.assertNotIn(str(self.out), cwd)
+            for hidden in ("agents/rule-evals", "roadmap/instruction-rule-testing.md"):
+                self.assertFalse((run / "workspace" / hidden).exists(), hidden)
+            self.assertTrue((run / "workspace" / "ROADMAP.md").is_file())
+            self.assertEqual(json.loads((run / "status.json").read_text()), {"ok": True, "problem": ""})
+        workspaces = [run / "workspace" for run in runs]
+        texts = [(w / case["file"]).read_text() for w in workspaces]
+        self.assertEqual(texts[0].replace(case["rule"] + "\n", "", 1), texts[1])
+        logs = [subprocess.run(["git", "-C", str(w), "log", "--format=%an %ad %s"], capture_output=True,
+                               text=True, check=True).stdout for w in workspaces]
+        self.assertEqual(logs[0], logs[1])
+        self.assertEqual(len(logs[0].splitlines()), 1)
+        self.assertEqual(subprocess.run(["git", "-C", str(workspaces[1]), "status", "--porcelain"],
+                                        capture_output=True, text=True).stdout, "")
+        metadata = json.loads((self.out / "rules" / "eval-1" / "eval_metadata.json").read_text())
+        head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        self.assertEqual(metadata["source_commit"], head)
+
+    def test_only_complete_clean_evidence_names_a_rule_to_remove(self):
+        case = self.rule_case(1)
+        kept = self.run_evals("rules:1", "--grade", env=dict(self.env, FAKE_RULE=case["rule"]))
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertNotIn("No failures without the rule", kept.stdout)
+        self.assertRegex(kept.stdout, r"rules:1 +\d+/\d+ 100% ")
+        self.out = self.out.with_name("out-removable")
+        removable = self.run_evals("rules:1", "--runs", "2", "--grade", env=dict(self.env, FAKE_RULE_ALL="1"))
+        self.assertEqual(removable.returncode, 0, removable.stdout + removable.stderr)
+        self.assertRegex(removable.stdout.split("No failures without the rule", 1)[1],
+                         r"rules:1 +all runs without it passed \(2\)")
+        self.assertNotIn("Passed in every run", removable.stdout)
+        summary = json.loads((self.out / "summary.json").read_text())
+        self.assertEqual(set(summary["cases"]["rules:1"]) - {"guard", "gap"}, {"with_rule", "without_rule"})
+
+        status = self.out / "rules" / "eval-1" / "without_rule" / "run-2" / "status.json"
+        status.write_text(json.dumps({"ok": False, "problem": "copilot exited 1"}))
+        failed = self.regrade(dict(self.env, FAKE_RULE_ALL="1"))
+        self.assertIn("rules:1 ", failed.stdout)
+        self.assertNotIn("No failures without the rule", failed.stdout)
+
+        status.write_text(json.dumps({"ok": True, "problem": ""}))
+        shutil.rmtree(self.out / "rules" / "eval-1" / "with_rule")
+        missing = self.regrade(dict(self.env, FAKE_RULE_ALL="1"))
+        self.assertNotIn("No failures without the rule", missing.stdout)
+
+        self.out = self.out.with_name("out-contaminated")
+        contaminated = self.run_evals("rules:1", "--grade",
+                                      env=dict(self.env, FAKE_RULE_ALL="1", FAKE_ALWAYS_SKILL="1"))
+        self.assertEqual(contaminated.returncode, 1)
+        self.assertIn("skill used", contaminated.stdout)
+        self.assertNotIn("No failures without the rule", contaminated.stdout)
+
+    def regrade(self, env):
+        return subprocess.run([sys.executable, "-B", str(SCRIPT), "--regrade", str(self.out)],
+                              capture_output=True, text=True, env=env, timeout=120)
+
+    def test_rule_text_must_be_in_the_pinned_commit(self):
+        spec = importlib.util.spec_from_file_location("skill_evals", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        missing = {"id": 9, "file": "AGENTS.md", "rule": "- **A rule that is not in the file**"}
+        self.assertEqual(module.check_rules([self.rule_case(1)], head), [])
+        self.assertEqual(module.check_rules([missing], head), ["rules:9: rule text found 0 times, expected once"])
+        self.assertEqual(module.remove_rule("a\nrule\nb\n", "rule"), "a\nb\n")
+        with self.assertRaises(ValueError):
+            module.remove_rule("rule\nrule\n", "rule")
+
+    def test_every_rule_case_names_text_found_once_in_its_file(self):
+        cases = json.loads((REPO / "agents" / "rule-evals" / "evals.json").read_text())["evals"]
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                self.assertEqual((REPO / case["file"]).read_text().count(case["rule"]), 1)
+                self.assertTrue(case["prompt"] and case["assertions"])
 
     def test_dry_run_starts_no_agent(self):
         result = self.run_evals("test-plan:3", "--dry-run")

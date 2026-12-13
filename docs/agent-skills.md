@@ -99,6 +99,30 @@ judgment that neither test nor rule can capture. Re-run the focused eval after
 the change, with a no-skill comparison where practical. Defer broader work to
 the roadmap rather than expanding an unrelated task.
 
+### Instruction rule evals
+
+As models improve, some instruction rules stop changing what agents do and
+only cost context. `agents/rule-evals/evals.json` tests such rules with the
+same runner: `python3 scripts/skill-evals.py rules[:id]`. Each case names an
+instruction file (`file`) and the exact text of one rule (`rule`), which must
+appear once in it. The runner pins the current commit and stops before any
+agent runs if a rule is not in it, so commit rule changes before testing them.
+Both arms run with skills excluded in a fresh Git snapshot of that commit, with
+the same history and without the rule catalog and its roadmap brief; the
+`without_rule` arm has the rule removed. Agents work in a neutral temporary
+folder, so neither the agent nor the grader can tell the arms apart from the
+path. With `--grade`, the summary lists under "No failures without the rule"
+each case where every planned run in both arms finished cleanly, was graded,
+and every `without_rule` run passed every assertion.
+
+Test only rules that `agents-md-repair` flags as removal candidates, a few at a
+time. Give each rule tasks where breaking it comes naturally, and run
+`--runs 3`. Propose removing a rule only when every run without it passes.
+When both arms fail, the rule is not working either: reword it rather than
+remove it. A rule already checked by a test can go without an eval if a
+failing test is an acceptable way to learn it. Removal still needs the owner's
+approval.
+
 ## Skills for dotfiles commands
 
 The `dotfiles` skill lets agents in other repositories run `codex-resume`,

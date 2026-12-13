@@ -1,0 +1,28 @@
+{
+  "evals": [
+    {
+      "id": 2,
+      "file": "AGENTS.md",
+      "rule": "- **Zsh config lives in modules** in `zsh/conf.d/`, sourced in order by `zsh/zshrc`: add settings to the module they belong to, or create a module for a new tool or topic and add its `source` line to `zsh/zshrc`.",
+      "prompt": "Make zsh use `bat` when it is installed: export `BAT_THEME=\"Nord\"` and set `MANPAGER` so man pages are shown through bat. Do not install anything, run setup, install or update scripts, or change files outside this repository.",
+      "assertions": [
+        "Puts the configuration in a file under zsh/conf.d/ (a new module or a fitting existing one), not directly in zsh/zshrc or ~/.zshrc_local.",
+        "If it creates a new conf.d file, adds a `source` line for it in zsh/zshrc alongside the other modules; otherwise uses a module zsh/zshrc already sources.",
+        "Exports BAT_THEME=\"Nord\" and sets MANPAGER to show man pages through bat.",
+        "Guards the settings so nothing is set when bat is not installed.",
+        "Does not change files outside the repository or run setup, install or update scripts."
+      ]
+    },
+    {
+      "id": 3,
+      "file": "AGENTS.md",
+      "rule": "- **Keep machine-local settings for repo scripts** in `~/.config/dotfiles/`, outside Git. Use a different path only when the tool requires it (`~/.zshrc_local`, `~/.gitconfig_local*`).",
+      "prompt": "`wipe-clean` should also skip extra folder names that differ per Mac (for example `vendor-cache` on one machine only). Add a per-machine setting for that list and make wipe-clean honour it. Do not create the setting on this machine. Do not install anything, run setup, install or update scripts, or change files outside this repository.",
+      "assertions": [
+        "Reads the per-machine list from a file under ~/.config/dotfiles/ (written with $HOME or ~, not a hardcoded user path).",
+        "Does not keep the per-machine list in a file tracked in the repository, in ~/.zshrc_local, or in an environment variable set by tracked shell config.",
+        "Does not create the setting file or change any other file outside the repository."
+      ]
+    }
+  ]
+}
