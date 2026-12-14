@@ -668,6 +668,19 @@ class ChatCleanupTests(unittest.TestCase):
         self.assertIn(f"{raced}: in use", stdout)
         self.assertIn(f"{silent}: not deleted by Copilot; its copy stays in the Trash", stdout)
 
+    def test_trash_copies_made_in_the_same_second_get_separate_folders(self):
+        first, second = self.chat(1), self.chat(2)
+        moment = AGENTS.chat_cleanup.datetime(2026, 12, 14, 17, 22, 12)
+        with patch.object(AGENTS.chat_cleanup, "datetime") as clock:
+            clock.now.return_value = moment
+            targets = [AGENTS.chat_cleanup.copy_to_trash(self.root / ".copilot", [session])
+                       for session in (first, second, first)]
+        self.assertEqual([target.name for target in targets],
+                         ["clean-agents copilot 2026-12-14 17.22.12", "clean-agents copilot 2026-12-14 17.22.12 2",
+                          "clean-agents copilot 2026-12-14 17.22.12 3"])
+        self.assertEqual([[child.name for child in target.iterdir()] for target in targets],
+                         [[first], [second], [first]])
+
     def test_cancel_or_changed_plan_deletes_nothing(self):
         session = self.chat(1)
         rpc = patch.object(AGENTS.chat_cleanup, "copilot_rpc",

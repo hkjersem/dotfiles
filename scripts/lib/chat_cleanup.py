@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+import itertools
 import json
 from pathlib import Path
 import re
@@ -177,8 +178,15 @@ def show_plan(provider, selected, kept, verbose):
 
 def copy_to_trash(home, sessions):
     stamp = datetime.now().strftime("%Y-%m-%d %H.%M.%S")
-    target = Path.home() / ".Trash" / f"clean-agents copilot {stamp}"
-    target.mkdir(parents=True)
+    name = f"clean-agents copilot {stamp}"
+    target = Path.home() / ".Trash" / name
+    # Names have one-second resolution; number a repeat within the same second, as Finder does.
+    for number in itertools.count(2):
+        try:
+            target.mkdir(parents=True)
+            break
+        except FileExistsError:
+            target = target.with_name(f"{name} {number}")
     sources = [str(home / "session-state" / session) for session in sessions]
     for start in range(0, len(sources), 100):
         # -c clones on APFS, so the backup costs no space until the originals are deleted.
