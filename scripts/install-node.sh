@@ -75,7 +75,7 @@ NEW_NODE=$(fnm exec --using="$RESOLVE_VERSION" node --version) \
     || fail "invalid resolved Node version: $NEW_NODE"
 POST_INSTALL=$(fnm list | fnm_versions) \
     || fail "could not list installed Node versions after installation."
-printf '%s\n' "$POST_INSTALL" | grep -qFx "$NEW_NODE" \
+grep -qFx "$NEW_NODE" <<< "$POST_INSTALL" \
     || fail "resolved version $NEW_NODE is not in fnm's installed versions."
 
 MAJOR="${NEW_NODE#v}"
@@ -86,7 +86,7 @@ MIGRATE_FROM=""
 
 if [[ -n "$OLD_VERSIONS" ]]; then
     MIGRATE_FROM=$(printf '%s\n' "$OLD_VERSIONS" | sort -V | tail -1)
-elif ! printf '%s\n' "$PRE_INSTALL" | grep -qFx "$NEW_NODE"; then
+elif ! grep -qFx "$NEW_NODE" <<< "$PRE_INSTALL"; then
     # For a new major, keep the source installation and copy from the highest previous version.
     MIGRATE_FROM=$(printf '%s\n' "$PRE_INSTALL" | sort -V | tail -1)
 fi
@@ -142,7 +142,7 @@ fnm exec --using="$NEW_NODE" "$COREPACK" enable \
 
 # Keep an existing default usable when its installation is about to be removed.
 # Default changes and cleanup happen only after successful migration.
-if [[ "$VERSION" == "lts" ]] || { [[ -n "$PRE_DEFAULT" ]] && printf '%s\n' "$OLD_VERSIONS" | grep -qFx "$PRE_DEFAULT"; }; then
+if [[ "$VERSION" == "lts" ]] || { [[ -n "$PRE_DEFAULT" ]] && grep -qFx "$PRE_DEFAULT" <<< "$OLD_VERSIONS"; }; then
     fnm default "$NEW_NODE" || fail "could not set the default to $NEW_NODE; old versions were kept."
 fi
 

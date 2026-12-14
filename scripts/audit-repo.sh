@@ -1245,7 +1245,7 @@ PY
 # CI config — regardless of language
 if [[ -z "$HAS_REMOTE" ]]; then
   info "No remote — CI check skipped"
-elif [[ -d ".github/workflows" ]] && git ls-files ".github/workflows/*.yml" ".github/workflows/*.yaml" 2>/dev/null | grep -q .; then
+elif [[ -d ".github/workflows" ]] && [[ -n "$(git ls-files ".github/workflows/*.yml" ".github/workflows/*.yaml" 2>/dev/null)" ]]; then
   CI_COUNT=$(git ls-files ".github/workflows/*.yml" ".github/workflows/*.yaml" 2>/dev/null | wc -l | tr -d ' ')
   ok "GitHub Actions: ${CI_COUNT} workflow(s)"
   ci_results
@@ -1302,11 +1302,11 @@ fi
 LINTER=""
 for f in .eslintrc .eslintrc.js .eslintrc.cjs .eslintrc.json .eslintrc.yml .eslintrc.yaml \
          eslint.config.js eslint.config.ts eslint.config.mjs eslint.config.cjs; do
-  if [[ -f "$f" ]] || git ls-files "*/$f" 2>/dev/null | grep -q .; then
+  if [[ -f "$f" ]] || [[ -n "$(git ls-files "*/$f" 2>/dev/null)" ]]; then
     LINTER="ESLint" && break
   fi
 done
-if [[ -f "biome.json" || -f "biome.jsonc" ]] || git ls-files "*/biome.json" "*/biome.jsonc" 2>/dev/null | grep -q .; then
+if [[ -f "biome.json" || -f "biome.jsonc" ]] || [[ -n "$(git ls-files "*/biome.json" "*/biome.jsonc" 2>/dev/null)" ]]; then
   LINTER="${LINTER:+${LINTER} + }Biome"
 fi
 
