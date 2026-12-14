@@ -2,6 +2,7 @@
 real Git repositories with local bare remotes."""
 
 from datetime import datetime, timedelta
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -770,6 +771,61 @@ class PruneBranchesTests(unittest.TestCase):
         self.assertIn("No remote (skipped)", result.stdout)
         self.assertNotIn("merged", self.branches())
         self.assertEqual(self.branches(local), {"main", "feature"})
+
+    def test_runs_are_recorded_per_main_repository_that_completed(self):
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        self.pushed_branch("merged")
+        self.git(self.other, "fetch", "-q")
+        self.delete_on_remote("merged")
+        self.git(self.work, "worktree", "add", "-q", str(self.root / "dev" / "wt"), "-b", "side")
+        lib = self.root / "dev" / "lib"
+        self.git(self.root, "clone", "-q", str(self.origin), str(lib))
+        local = self.root / "dev" / "local"
+        self.git(self.root, "init", "-q", str(local))
+        self.commit(local, "x")
+
+        def runs():
+            log = state / "runs.jsonl"
+            if not log.exists():
+                return []
+            return [(run["item"], run["outcome"], run["repo"])
+                    for run in map(json.loads, log.read_text().splitlines())]
+
+        for args, answers in ((("--dry-run",), ""), ((), "n")):
+            result = self.run_prune(*args, cwd=self.root / "dev", answers=answers)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("merged", self.branches())
+            self.assertEqual(runs(), [])
+
+        result = self.run_prune("--yes", cwd=self.root / "dev")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("merged", self.branches())
+        completed = [("prune-branches", "completed", str(self.work)), ("prune-branches", "completed", str(lib))]
+        self.assertEqual(sorted(runs()), sorted(completed))
+
+        narrowed = self.run_prune("--yes", "--older-than", "1d", cwd=self.root / "dev")
+        self.assertEqual(narrowed.returncode, 0, narrowed.stdout + narrowed.stderr)
+        self.assertEqual(sorted(runs()), sorted(completed))
+
+        self.git(lib, "remote", "set-url", "origin", str(self.root / "missing.git"))
+        partial = self.run_prune("--yes", cwd=self.root / "dev")
+        self.assertEqual(partial.returncode, 1, partial.stdout + partial.stderr)
+        self.assertEqual(sorted(runs()), sorted(completed + [("prune-branches", "empty", str(self.work))]))
+
+    def test_unreadable_branches_fail_that_repository_and_record_nothing_for_it(self):
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        lib = self.root / "dev" / "lib"
+        self.git(self.root, "clone", "-q", str(self.origin), str(lib))
+        (lib / ".git" / "packed-refs").write_text("not a packed-refs line\n")
+
+        result = self.run_prune("--yes", cwd=self.root / "dev")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Could not read branches or worktrees", result.stdout)
+        runs = [(run["outcome"], run["repo"]) for run in
+                map(json.loads, (state / "runs.jsonl").read_text().splitlines())]
+        self.assertEqual(runs, [("empty", str(self.work))])
 
     def test_invalid_arguments(self):
         for args in (("--no-fetch",), ("--yes", "--dry-run"), ("--depth", "0"), ("--bogus",),

@@ -105,6 +105,11 @@ tree and every child process resolving a bare `node` through
 
 ## Reading the results
 
+When every check ran, without `--skip-security` or `--no-package-manager`,
+the audit is recorded for the main repository in the `dotfiles-due` run log,
+whatever it found. It changes nothing in the repository; see
+[dotfiles-due](dotfiles-due.md).
+
 Findings are triage indicators, not a security verdict or measured test
 coverage. Git-history signals (churn, ownership concentration, fix and
 firefighting commits) and missing conventionally named test files are warnings,

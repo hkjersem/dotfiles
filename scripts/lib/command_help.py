@@ -44,6 +44,20 @@ TOPICS = {
 
 
 @dataclass(frozen=True)
+class Cadence:
+    """A recurring maintenance item: the command, or one of its targets, run every `days`.
+
+    `scope` is `machine` or `repo`. `run` is the command line that counts as a run, including any
+    flags it needs. `requires` names an executable without which the item does not apply to a Mac.
+    """
+    scope: str
+    days: int
+    run: str
+    target: str = ""
+    requires: str = ""
+
+
+@dataclass(frozen=True)
 class Command:
     name: str
     topic: str
@@ -54,6 +68,7 @@ class Command:
     group: str = ""
     agent_run: str = ""
     agent_reference: str = ""
+    cadence: tuple[Cadence, ...] = ()
 
 
 COMMANDS = (
@@ -119,7 +134,8 @@ COMMANDS = (
             ("copy-clean", "copy-clean --zip", "copy-clean --ignore-git"), True),
     Command("clean-caches", "cleanup", "Preview global developer caches and select cleaners",
             "Deletes selected caches after confirmation. Expensive cleaners require --deep.",
-            ("clean-caches --dry-run", "clean-caches --only npm,pnpm"), True),
+            ("clean-caches --dry-run", "clean-caches --only npm,pnpm"), True,
+            cadence=(Cadence("machine", 30, "clean-caches --only <names>"),)),
     Command("clean-docker", "cleanup", "Inspect Docker storage and clean selected cache, images or stopped containers",
             "Deletes only selected categories after confirmation. Volumes are always retained. "
             "unused-images also removes unused tagged images; later runs may need pulling or rebuilding. "
@@ -127,7 +143,9 @@ COMMANDS = (
             ("clean-docker --inspect", "clean-docker --dry-run",
              "clean-docker --only build-cache --older-than 30d",
              "clean-docker --only unused-images --dry-run",
-             "clean-docker --only stopped-containers --older-than 30d --dry-run"), True),
+             "clean-docker --only stopped-containers --older-than 30d --dry-run"), True,
+            cadence=(Cadence("machine", 30, "clean-docker --only build-cache", "build-cache", "docker"),
+                     Cadence("machine", 30, "clean-docker --only dangling-images", "dangling-images", "docker"))),
     Command("clean-agents", "cleanup", "Inspect agent storage, clean older chats and older Copilot packages",
             "Chat cleanup deletes Copilot chats (copy in the Trash) and archives Codex threads after "
             "confirmation. Package cleanup requires closed Copilot sessions and updates.",
@@ -139,10 +157,17 @@ COMMANDS = (
              "clean-agents --dry-run --only copilot-chats --older-than 30d --project .",
              "clean-agents --only codex-chats --older-than 30d",
              "clean-agents --dry-run", "clean-agents --only copilot-packages",
-             "clean-agents --dry-run --keep-version 1.0.104"), True),
+             "clean-agents --dry-run --keep-version 1.0.104"), True,
+            cadence=(
+                Cadence("machine", 30, "clean-agents --only copilot-packages", "copilot-packages", "copilot"),
+                Cadence("machine", 30, "clean-agents --only copilot-chats --older-than 30d", "copilot-chats",
+                        "copilot"),
+                Cadence("machine", 30, "clean-agents --only codex-chats --older-than 30d", "codex-chats", "codex"),
+            )),
     Command("wipe-clean", "cleanup", "Remove build artifacts and dependency folders",
             "Deletes after confirmation. Preview the paths first; --older-than limits by age.",
-            ("wipe-clean --dry-run", "wipe-clean --older-than 30d"), True),
+            ("wipe-clean --dry-run", "wipe-clean --older-than 30d"), True,
+            cadence=(Cadence("repo", 90, "wipe-clean --older-than <age>, from the repository root"),)),
     Command("wipe", "cleanup", "Delete nested files or folders matching a name",
             "Deletes immediately without confirmation; skips node_modules and .git.",
             ("wipe --help", "wipe '*.log' --file"), True),
@@ -150,12 +175,14 @@ COMMANDS = (
             "Fetches and asks before deleting. Never deletes never-pushed branches; preview first.",
             ("prune-branches --dry-run", "prune-branches --older-than 30d"), True,
             agent_run="bash ~/.dotfiles/scripts/prune-branches.sh",
-            agent_reference="references/prune-branches.md"),
+            agent_reference="references/prune-branches.md",
+            cadence=(Cadence("repo", 30, "prune-branches"),)),
     Command("audit-repo", "repos", "Triage Git activity, workspaces, tests and dependencies",
-            "Read-only; audit, outdated and CI-result checks may use the network.",
+            "Read-only on the repository; a fully completed audit is recorded for dotfiles-due. Audit, outdated and CI-result checks may use the network.",
             ("audit-repo", "audit-repo --workspaces", "audit-repo --skip-security"),
             agent_run="bash ~/.dotfiles/scripts/audit-repo.sh",
-            agent_reference="references/audit-repo.md"),
+            agent_reference="references/audit-repo.md",
+            cadence=(Cadence("repo", 30, "audit-repo"),)),
     Command("roadmaps", "repos", "Separate overdue, due-today and upcoming items; show acceptance, active and ready-to-start work",
             "Read-only by default; --sync writes generated indexes for explicitly supplied paths.",
             ("roadmaps", "roadmaps .", "roadmaps --check", "roadmaps --check --strict .",
@@ -182,9 +209,14 @@ COMMANDS = (
     Command("dotfiles-audit", "setup", "Check installed tools against repository declarations",
             "Read-only; some version checks use the network.",
             ("dotfiles-audit",)),
+    Command("dotfiles-due", "setup", "See which maintenance commands and roadmap routines are due",
+            "Read-only by default; --add, --forget and --move change only the run log in ~/.local/state/dotfiles.",
+            ("dotfiles-due", "dotfiles-due --all", "dotfiles-due --agenda", "dotfiles-due --json",
+             "dotfiles-due --add .", "dotfiles-due --move ~/old/path ."), True),
     Command("dotfiles-update", "setup", "Update installed development tools",
-            "Updates tools; the shell wrapper skips macOS preferences by default.",
-            ("dotfiles-update", "dotfiles-update --skip-os-updates"), True),
+            "Updates tools; the shell wrapper skips macOS preferences by default. A run where every step succeeded, without --skip-os-updates, is recorded for dotfiles-due.",
+            ("dotfiles-update", "dotfiles-update --skip-os-updates"), True,
+            cadence=(Cadence("machine", 7, "dotfiles-update"),)),
     Command("dotfiles-install", "setup", "Reapply symlinks and bootstrap tools",
             "Changes links and installed tools; does not apply macOS preferences.",
             ("dotfiles-install",), True),
@@ -431,6 +463,12 @@ def examples(name):
     command = command_info(name)
     entries = [example for example in command.examples if example != command.name]
     return "Examples:\n" + "\n".join(f"  {example}" for example in entries) if entries else ""
+
+
+def cadence_items():
+    """Recurring items by ID: the command name, plus the target for commands with several."""
+    return {f"{command.name} {item.target}".strip(): (command, item)
+            for command in COMMANDS for item in command.cadence}
 
 
 def help_epilog(name, extra=""):

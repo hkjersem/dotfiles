@@ -39,10 +39,14 @@ source "$HOME/.dotfiles/scripts/lib/output.sh" || exit 1
 header() { out_section "$1"; }
 subheader() { out_subsection "$1"; }
 
+# Steps that do not stop the update still keep it from counting as a completed run.
+FAILED_STEPS=()
+step_failed() { FAILED_STEPS+=("$1"); }
+
 header "System & App Store"
 # Update macOS
 if [[ "$SKIP_OS_UPDATES" == false ]]; then
-    UPDATE_OUT=$(softwareupdate -i -a 2>&1)
+    UPDATE_OUT=$(softwareupdate -i -a 2>&1) || step_failed "macOS updates"
     echo "$UPDATE_OUT"
     if echo "$UPDATE_OUT" | grep -qi "restart"; then
         read -r -p "A restart is required to complete installation. Restart now? [y/N] " _response
@@ -53,17 +57,21 @@ if [[ "$SKIP_OS_UPDATES" == false ]]; then
     fi
 fi
 # Update App Store apps
-command -v mas &>/dev/null && mas upgrade
+if command -v mas &>/dev/null; then
+    mas upgrade || step_failed "App Store apps"
+fi
 
 header "Node"
 # Update node — install latest LTS, migrate globals if version changed
-bash ~/.dotfiles/scripts/install-node.sh lts
+bash ~/.dotfiles/scripts/install-node.sh lts || step_failed "Node LTS"
 # install-node.sh may uninstall the version this shell's fnm symlink still
 # points at, leaving node/npm/npx/pnpm unresolved until the next `cd`.
 # Re-point this shell to the (possibly new) default now.
-command -v fnm &>/dev/null && fnm use --install-if-missing lts-latest >/dev/null
+if command -v fnm &>/dev/null; then
+    fnm use --install-if-missing lts-latest >/dev/null || step_failed "fnm use"
+fi
 bash ~/.dotfiles/scripts/ensure-pm-config.sh || exit 1
-npm cache verify -g > /dev/null
+npm cache verify -g > /dev/null || step_failed "npm cache verify"
 # Other Node majors, then npm and global packages in every installation
 bash ~/.dotfiles/scripts/update-node-versions.sh || exit 1
 bash ~/.dotfiles/scripts/corepack-defaults.sh || exit 1
@@ -71,24 +79,25 @@ bash ~/.dotfiles/scripts/corepack-defaults.sh || exit 1
 header "Homebrew"
 # Update Homebrew (Cask) & packages
 brew analytics off
-brew update --quiet
+brew update --quiet || step_failed "brew update"
 # After brew update, so Homebrew knows the latest Command Line Tools release.
 update_command_line_tools || exit 1
 HOMEBREW_NO_ASK=1 brew bundle install --file="$HOME/.dotfiles/Brewfile" --quiet || exit 1
 brew upgrade --yes || exit 1
-brew cleanup
+brew cleanup || step_failed "brew cleanup"
 # Homebrew may remove cached executables, including Bash itself.
 hash -r
 
 header "Zsh"
 # Update Zsh plugins
-ZSH=~/.oh-my-zsh DISABLE_UPDATE_PROMPT=true zsh ~/.oh-my-zsh/tools/upgrade.sh -v minimal -c 3
+ZSH=~/.oh-my-zsh DISABLE_UPDATE_PROMPT=true zsh ~/.oh-my-zsh/tools/upgrade.sh -v minimal -c 3 \
+    || step_failed "oh-my-zsh"
 bash ~/.dotfiles/scripts/install-zsh-plugins.sh || exit 1
 
 # Run settings script (skip with --no-defaults)
 if [[ "$SKIP_DEFAULTS" == false ]]; then
     header "macOS defaults"
-    bash ~/.dotfiles/macos/osxdefaults.sh
+    bash ~/.dotfiles/macos/osxdefaults.sh || step_failed "macOS defaults"
 fi
 
 header "Tools & integrations"
@@ -111,11 +120,19 @@ update_profile_tools subheader || exit 1
 header "Cleanup"
 # Cleanup
 rm -rf ~/.npm/_npx
-pnpm store prune
+pnpm store prune || step_failed "pnpm store prune"
 
 # End script
 echo ""
 echo "Done. Enjoy your updated install."
+if [[ ${#FAILED_STEPS[@]} -gt 0 ]]; then
+    list="${FAILED_STEPS[0]}"
+    for step in "${FAILED_STEPS[@]:1}"; do list+=", $step"; done
+    out_row "$OUT_WARN" "Not counted as a completed update" "failed: $list"
+elif [[ "$SKIP_OS_UPDATES" == false ]]; then
+    # The drift audit below does not affect whether the update counts.
+    python3 -B ~/.dotfiles/scripts/lib/run_cadence.py record dotfiles-update completed || true
+fi
 echo ""
 out_title "Audit"
 bash ~/.dotfiles/scripts/audit.sh

@@ -854,6 +854,34 @@ class AuditRepoTests(unittest.TestCase):
                 self.assertNotIn("placeholder", result.stdout)
                 self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_completed_audit_is_recorded_with_findings_but_not_after_a_failed_check(self):
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        self.package()
+        manifest = json.loads((self.project / "package.json").read_text())
+        manifest["scripts"]["test"] = 'echo "Error: no test specified" && exit 1'
+        self.write("package.json", json.dumps(manifest))
+
+        def runs():
+            log = state / "runs.jsonl"
+            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+        findings = self.run_audit()
+        self.assertEqual(findings.returncode, 1, findings.stdout)
+        self.assertIn("test script is a placeholder", findings.stdout)
+        [run] = runs()
+        self.assertEqual((run["item"], run["outcome"], run["repo"]),
+                         ("audit-repo", "completed", str(self.project.resolve())))
+
+        for args in (("--skip-security",), ("--no-package-manager",)):
+            with self.subTest(args=args):
+                self.assertNotIn("could not", self.run_audit(*args).stdout.lower())
+                self.assertEqual(len(runs()), 1)
+        self.state["npm_audit"] = {"stdout": "", "status": 127, "stderr": "missing tool"}
+        failed = self.run_audit()
+        self.assertIn("Audit could not be evaluated", failed.stdout)
+        self.assertEqual(len(runs()), 1)
+
     def test_history_and_test_discovery_heuristics_warn_without_failing(self):
         commits = ["c%d fix" % i for i in range(10)]
         self.state.update(commits=commits, authors="10 Solo", changed_files=["app.py"] * 10,

@@ -74,6 +74,12 @@ should exist.
    `agents-md-repair` skill as an audit of the root `AGENTS.md`, which must
    fit the loading limits its Length section lists. Report their findings
    with the others; fixes happen only on request.
+   Check run cadence with `dotfiles-due --all --json` on each Mac reviewed:
+   new commands or skills that should have a cadence in the registry, items
+   always overdue (lengthen the interval or drop the cadence) and items run
+   far more often than their interval. The run log records only this Mac's
+   successful runs, so it complements history counts rather than replacing
+   them.
 5. Report a short table (group, cost, use, churn) and, for each finding,
    propose delete, merge, shrink, decouple tests or keep, with the lines it
    would save and what could break. Changes happen only on request.

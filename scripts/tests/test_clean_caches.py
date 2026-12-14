@@ -270,6 +270,26 @@ class CleanCachesTests(unittest.TestCase):
         self.assertIn("status 7", text)
         self.assertNotIn("Cleaned", text)
 
+    def test_only_failure_free_confirmed_or_empty_runs_are_recorded(self):
+        log = self.root / "state/runs.jsonl"
+        with patch.dict(os.environ, {"DOTFILES_STATE_HOME": str(log.parent)}):
+            def outcomes():
+                return [json.loads(line)["outcome"] for line in log.read_text().splitlines()] if log.exists() else []
+
+            self.run_command("--only", "uv", "--dry-run")
+            self.run_command("--only", "uv", answer="no")
+            self.run_command("--only", "uv", native=lambda command, **kwargs: subprocess.CompletedProcess(
+                command, 7) if command[-1] == "clean" else self.native(command, **kwargs))
+            self.assertEqual(outcomes(), [])
+            code, text = self.run_command("--only", "uv")
+            self.assertEqual(code, 0, text)
+            self.assertEqual(outcomes(), ["completed"])
+            (self.cache / "data").unlink()
+            self.cache.rmdir()
+            code, text = self.run_command("--only", "uv", answer="no")
+            self.assertEqual(code, 0, text)
+            self.assertEqual(outcomes(), ["completed", "empty"])
+
     def test_changed_location_after_confirmation_is_not_cleaned(self):
         count = 0
         def native(command, **kwargs):

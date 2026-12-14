@@ -57,6 +57,15 @@ source "$SCRIPT_DIR/lib/clean-targets.sh"
 source "$SCRIPT_DIR/package-manager/_update-lib.sh"
 $dry_run && out_dry_run
 
+# A run counts for the repository only with --older-than, from its main working tree root.
+record_run() {
+    [[ -n "$older_than" ]] && ! $dry_run || return 0
+    [[ "$(git rev-parse --show-toplevel 2>/dev/null)" == "$(pwd -P)" ]] || return 0
+    [[ "$(git rev-parse --absolute-git-dir)" == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
+        || return 0
+    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record wipe-clean "$1" --repo . || true
+}
+
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/wipe-clean.XXXXXX")"
 trap 'rm -f -- "$temporary/submodules" "$temporary/targets" "$temporary/selected"; rmdir "$temporary"' EXIT
 
@@ -119,6 +128,7 @@ done < "$temporary/targets"
 
 if [[ ${#targets[@]} -eq 0 ]]; then
     echo "Nothing to clean."
+    record_run empty
     exit 0
 fi
 
@@ -132,7 +142,10 @@ targets=()
 while IFS= read -r -d '' target; do
     targets+=("$target")
 done < "$temporary/selected"
-[[ ${#targets[@]} -gt 0 ]] || exit 0
+if [[ ${#targets[@]} -eq 0 ]]; then
+    record_run empty
+    exit 0
+fi
 $dry_run && exit 0
 echo
 confirm_apply "Proceed?" false false || exit 0
@@ -152,4 +165,5 @@ for target in "${targets[@]}"; do
     rm -rf -- "$target"
 done
 printf '  %s Cleanup complete.\n' "$OUT_OK"
+record_run completed
 python3 -B "$SCRIPT_DIR/wipe-clean-preview.py" --space-after "$available_before"

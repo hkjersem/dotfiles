@@ -15,7 +15,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from files import age_arg, display, human_size, output  # noqa: E402
-from lib import command_help  # noqa: E402
+from lib import command_help, run_cadence  # noqa: E402
 
 
 DEFAULT_CLEANERS = ("build-cache", "dangling-images")
@@ -382,9 +382,14 @@ def main(argv=None):
             output.row("info", "Docker cleanup", "Cancelled; nothing cleaned.")
             return 0
         output.section("Cleanup results")
+        # Only full runs on the current context, and for build cache its own builder, count as this Mac's.
+        full = args.context is None and seconds is None
+        counted = {"build-cache": full and args.builder is None, "dangling-images": full}
         for name in names:
             if not any(selected == name for selected, _ in commands):
                 output.row("info", name, "Nothing eligible to clean.")
+                if counted.get(name):
+                    run_cadence.record(f"clean-docker {name}", "empty")
         for name, command in commands:
             if context_identity(context) != endpoint:
                 raise OSError("Docker context endpoint changed after checks; nothing further cleaned")
@@ -400,6 +405,8 @@ def main(argv=None):
                 command = ["container", "rm", *(row["ID"] for row in current)]
             detail = docker(context, *command)
             output.row("ok", name, "Cleaned")
+            if counted.get(name):
+                run_cadence.record(f"clean-docker {name}", "completed")
             for line in detail.splitlines():
                 output.note(display(line))
         return 0

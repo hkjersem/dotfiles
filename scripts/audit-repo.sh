@@ -89,6 +89,7 @@ fi
 
 ISSUES=0
 WARNINGS=0
+CHECK_ERRORS=0
 
 # Signal tracking for one-liner summary at the end
 VELOCITY_TREND=""   # accelerating / steady / slowing
@@ -118,6 +119,8 @@ section_end() {
 ok()   { SECTION_OUTPUT+=("  $OUT_OK $1"); ((SECTION_CHECKS++)); }
 warn() { SECTION_OUTPUT+=("  $OUT_WARN $1"); ((WARNINGS++)); ((SECTION_WARNINGS++)); ((SECTION_CHECKS++)); }
 fail() { SECTION_OUTPUT+=("  $OUT_FAIL $1"); ((ISSUES++)); ((SECTION_ISSUES++)); ((SECTION_CHECKS++)); }
+# A check that could not run; the audit then does not count as a completed run.
+check_failed() { fail "$1"; CHECK_ERRORS=$((CHECK_ERRORS + 1)); }
 info() { SECTION_OUTPUT+=("  $OUT_INFO $1"); }
 row()  { SECTION_OUTPUT+=("    ${DIM}$1${RESET}"); }
 
@@ -418,7 +421,7 @@ else
 fi
 else
   if [[ -s "$AUDIT_TMP/stderr" ]]; then
-    fail "Could not read HEAD — Git history checks skipped"
+    check_failed "Could not read HEAD — Git history checks skipped"
     command_error
   else
     info "No readable HEAD — Git history checks skipped"
@@ -440,7 +443,7 @@ elif [[ -z "$HAS_REMOTE" ]]; then
   info "No remote — stale branch check skipped"
 elif ! SB_GIT_DIR=$(sb_common_dir "$GIT_ROOT"); then
   SB_ERR=$(git -C "$GIT_ROOT" rev-parse --path-format=absolute --git-common-dir 2>&1 >/dev/null | head -1)
-  fail "Could not resolve the Git directory${SB_ERR:+ ($SB_ERR)} — stale branch check skipped"
+  check_failed "Could not resolve the Git directory${SB_ERR:+ ($SB_ERR)} — stale branch check skipped"
 else
   STALE_PLAN=$(sb_classify "$SB_GIT_DIR/$SB_SNAPSHOT_FILE")
   stale_rows() {
@@ -578,12 +581,12 @@ else
       if [[ $AUDIT_STATUS -eq 0 ]]; then
         ok "No known vulnerabilities"
       else
-        fail "Audit could not complete (exit ${AUDIT_STATUS})"
+        check_failed "Audit could not complete (exit ${AUDIT_STATUS})"
         command_error
       fi
     fi
   else
-    fail "Audit could not be evaluated (exit ${AUDIT_STATUS}; missing or invalid vulnerability counts)"
+    check_failed "Audit could not be evaluated (exit ${AUDIT_STATUS}; missing or invalid vulnerability counts)"
     command_error
     [[ -n "$AUDIT_OUTPUT" ]] && row "$AUDIT_OUTPUT"
   fi
@@ -692,7 +695,7 @@ else
     | length
   ' 2>/dev/null)
   if [[ $? -ne 0 || $OUTDATED_STATUS -gt 1 || ( $OUTDATED_STATUS -ne 0 && "$OUTDATED_COUNT" == 0 ) ]]; then
-    fail "Outdated check could not be evaluated (exit ${OUTDATED_STATUS}; missing or invalid package data)"
+    check_failed "Outdated check could not be evaluated (exit ${OUTDATED_STATUS}; missing or invalid package data)"
     command_error
     [[ -n "$OUTDATED_OUTPUT" ]] && row "$OUTDATED_OUTPUT"
   elif [[ "$OUTDATED_COUNT" -gt 0 ]]; then
@@ -758,7 +761,7 @@ elif [[ "$PM" == "pnpm" ]]; then
       warn "No release-age cooldown found in project or pnpm global config"
     fi
   else
-    fail "Could not read pnpm global cooldown configuration"
+    check_failed "Could not read pnpm global cooldown configuration"
     command_error
   fi
 elif [[ "$PM" == "npm" ]]; then
@@ -809,7 +812,7 @@ for ((i = 0; i < ${#CLEAN_FILES[@]}; i++)); do
     if grep -qE 'Operation not permitted|Permission denied' "$AUDIT_TMP/stderr"; then
       UNREADABLE_FILES=$((UNREADABLE_FILES + 1))
     else
-      fail "Could not count lines in $(printf '%q' "$file")"
+      check_failed "Could not count lines in $(printf '%q' "$file")"
     fi
     continue
   fi
@@ -820,7 +823,7 @@ for ((i = 0; i < ${#CLEAN_FILES[@]}; i++)); do
   markers=$(grep -I -oE "TODO|FIXME|HACK|XXX" "./$file" | wc -l)
   marker_status=$?
   if [[ $marker_status -gt 1 ]]; then
-    fail "Could not inspect markers in $(printf '%q' "$file")"
+    check_failed "Could not inspect markers in $(printf '%q' "$file")"
   elif [[ "$markers" -gt 0 ]]; then
     TODO_TOTAL=$((TODO_TOTAL + markers))
     TODO_FILES+=("$file")
@@ -893,7 +896,7 @@ DOC_FINDINGS=0
 DOC_UNREADABLE=0
 DOC_ENV=0
 if ! git ls-files -z -co --exclude-standard > "$AUDIT_TMP/doc-files.z"; then
-  fail "Could not list files for documentation checks"
+  check_failed "Could not list files for documentation checks"
 else
   tr '\0' '\n' < "$AUDIT_TMP/doc-files.z" > "$AUDIT_TMP/doc-files"
   awk -F/ '{ print; p = $1; for (i = 2; i <= NF; i++) { print p; p = p "/" $i } }' \
@@ -993,7 +996,7 @@ else
       }
     ' "$AUDIT_TMP/doc-paths" "${MD_FILES[@]}" > "$AUDIT_TMP/doc-links" 2>"$AUDIT_TMP/stderr"; then
       DOC_SCAN_FAILED=true
-      fail "Could not scan Markdown links: $(head -1 "$AUDIT_TMP/stderr")"
+      check_failed "Could not scan Markdown links: $(head -1 "$AUDIT_TMP/stderr")"
     fi
     while IFS=$'\t' read -r file target actual; do
       warn "$(printf '%q' "$file"): link to $target differs in case from $actual"
@@ -1002,7 +1005,7 @@ else
   fi
   [[ $DOC_ENV -gt 0 ]] && info "Skipped ${DOC_ENV} .env Markdown file(s) without reading them"
   if [[ $DOC_UNREADABLE -gt 0 ]]; then
-    fail "Could not read ${DOC_UNREADABLE} documentation file(s); documentation checks are incomplete"
+    check_failed "Could not read ${DOC_UNREADABLE} documentation file(s); documentation checks are incomplete"
   elif [[ $DOC_FINDINGS -eq 0 ]] && ! $DOC_SCAN_FAILED; then
     ok "Conventional file names, placement and Markdown link casing look right"
   fi
@@ -1077,7 +1080,7 @@ then
     esac
   done < "$AUDIT_TMP/roadmaps"
 else
-  fail "Could not validate skill-managed roadmaps"
+  check_failed "Could not validate skill-managed roadmaps"
   command_error
 fi
 section_end
@@ -1374,6 +1377,11 @@ fi
 out_summary "$ISSUES" "$WARNINGS" "No issues or warnings"
 out_note "${BOLD}${VERDICT}${RESET}"
 echo ""
+
+# Findings still count as a completed run; skipped package checks or a check that could not run do not.
+if [[ "$CHECK_ERRORS" -eq 0 ]] && ! $SKIP_AUDIT && ! $NO_PACKAGE_MANAGER; then
+  python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record audit-repo completed --repo "$GIT_ROOT" || true
+fi
 
 [[ "$ISSUES" -gt 0 ]] && exit 1
 exit 0

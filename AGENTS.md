@@ -24,10 +24,12 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/agent_sessions.py` | Shared agent session paths, title lookup and reverse transcript readers, used by `agent-sessions` and `agent-awake` |
 | `scripts/lib/agent_chats.py` | Read-only saved-chat metadata for `clean-agents --chats` |
 | `scripts/lib/processes.py` | Strict process metadata snapshot shared by agent activity tracking, session reporting and cleanup; callers retain their own failure policy |
+| `scripts/dotfiles-due.py` | Lists maintenance commands and roadmap routines due on this Mac and in the current repository; `--add`, `--forget` and `--move` manage tracked repositories. Invoked by `dotfiles-due`; see [docs/dotfiles-due.md](docs/dotfiles-due.md) |
+| `scripts/lib/run_cadence.py` | Locked run log in `~/.local/state/dotfiles/runs.jsonl`: the recorder the cadence commands call at completion (`record ITEM OUTCOME [--repo PATH]` from Bash) and the repository keying `dotfiles-due` reads. `DOTFILES_STATE_HOME` replaces the state folder in tests |
 | `scripts/roadmaps.py` | Summary of due and in-progress items across the roadmaps listed in `~/.config/dotfiles/roadmap-paths`; `--check` and `--sync` use the roadmap skill's `roadmap.py`. Invoked by `roadmaps` |
 | `scripts/skill-evals.py` | Run repo-authored skill evals in isolated Copilot CLI sessions with and without the skill, and with `--grade` grade and compare the arms; `rules` tests instruction rules from `agents/rule-evals/` with and without each rule. Results go to `~/.cache/dotfiles/skill-evals/`. Without a skill it lists cases. Development script, no alias; see [docs/agent-skills.md](docs/agent-skills.md) |
 | `docs/writing-scripts.md` | Agent guide for writing scripts and commands: shared output style and keeping command help current. Linked from Rules |
-| `docs/` (other pages) | Detailed reference that would make the README too long: `audit-repo.md`, `prune-branches.md`, `package-managers.md`, `agent-skills.md`, `agent-awake.md`, `cleanup.md`. The README keeps a summary of each and links to it; update both when behaviour changes |
+| `docs/` (other pages) | Detailed reference that would make the README too long: `audit-repo.md`, `prune-branches.md`, `package-managers.md`, `agent-skills.md`, `agent-awake.md`, `cleanup.md`, `dotfiles-due.md`. The README keeps a summary of each and links to it; update both when behaviour changes |
 | `scripts/lib/tool-updates.sh` | Shared custom update/sync routines for installed tools on either profile; standard Homebrew tools only need a Brewfile declaration |
 | `bash/aliases` | Shell aliases (sourced by zshrc) |
 | `bash/bashrc` | Bash config |
@@ -77,7 +79,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/package-manager/npm-update.sh` | npm wrapper — workspace detection, `npm outdated`, augmentation, reads cooldown from project and global `~/.npmrc` |
 | `scripts/package-manager/bun-update.sh` | bun wrapper — `bun outdated`, augmentation, reads cooldown from `bunfig.toml` or `~/.bunfig.toml` |
 | `scripts/tests/` | Isolated shell-script regression tests, plus tests for scripts shipped by repo-authored skills — run with `python3 scripts/run-tests.py` |
-| `scripts/run-tests.py` | Runs `scripts/tests` in parallel batches and fails on skips or missing tests. Development script, no alias |
+| `scripts/run-tests.py` | Runs `scripts/tests` in parallel batches with an isolated `DOTFILES_STATE_HOME`, and fails on skips, missing tests or writes to the real run log. Development script, no alias |
 | `scripts/lib/clean-targets.sh` | Shared generated-artifact lists and matching patterns for cleanup, clean-copy, repository-audit, and branch-pruning scripts |
 | `scripts/lib/filesystem.py` | Shared cloud-safe filesystem metadata, sizing, cache paths and report warnings, used by file reports and cleanup commands |
 | `scripts/lib/agent_storage.py` | Metadata-only agent storage locations, symlink- and cloud-safe metadata reads and the `clean-agents --inspect` report |

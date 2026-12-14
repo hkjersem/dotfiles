@@ -106,3 +106,7 @@ Deleted branches are logged in `.git/prune-branches.log`; restore one with
 Detached removals are logged there as `worktree:<path>`, with their HEAD
 commit. Recreate one with `git worktree add --detach <path> <commit>`;
 ignored generated output is not backed up.
+
+A run without `--dry-run` or `--older-than` records each repository that had
+no failed fetch, read or deletion in the `dotfiles-due` run log, keyed to its main
+working tree; see [dotfiles-due](dotfiles-due.md).

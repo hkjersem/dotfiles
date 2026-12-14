@@ -1,6 +1,6 @@
 ---
 title: Run cadence for commands and skills
-status: ready
+status: active
 summary: Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
 kind: feature
 ---
@@ -211,40 +211,62 @@ JSON flag gives agents the same answer.
   or failed turn does not count and cannot be credited by a later turn.
   (agreed)
 
+- 2026-12-14: `--agenda` works on any Mac: the `roadmaps` overview is
+  skipped without `~/.config/dotfiles/roadmap-paths`, and Minne without
+  `~/minne/minne`. (agreed)
+
+- 2026-12-14: `clean-docker` dangling images get their own 30-day item,
+  counted only for the default context; unused images and stopped
+  containers stay without a cadence. (agreed)
+
+- 2026-12-14: Unreadable CI results in `audit-repo` stay informational and
+  do not stop the run counting, as when `gh` or a GitHub remote is missing;
+  `dotfiles-update` recording is checked by review, not by a test. (agreed)
+
+- 2026-12-14: `clean-docker --older-than` and an older Copilot package kept
+  only by `--keep-version` narrow a run, so it does not count; a package kept
+  by `COPILOT_CLI_VERSION` is in use and does not narrow it. A submodule is
+  its own repository; a `--separate-git-dir` repository is keyed by its Git
+  folder, as `git worktree list` does.
+
+- 2026-12-14: `audit-repo` still counts for Bun and Yarn projects, whose
+  security audit it cannot run; otherwise they would always be due. (agreed)
+
 ## Open questions
 
 None.
 
 ## Acceptance
 
-- [ ] Running a repo-scoped command successfully in a repository adds that
+- [x] Running a repo-scoped command successfully in a repository adds that
   repository; a dry run or a failed run adds nothing.
-- [ ] A run that cleans only some of a command's targets resets only those
+- [x] A run that cleans only some of a command's targets resets only those
   items; a run without an item's required flags, in a report-only mode or
   narrowed by an option resets nothing.
-- [ ] A batch where one target fails records the others; dry runs, empty
+- [x] A batch where one target fails records the others; dry runs, empty
   plans and declined confirmations, including non-interactive
   cancellation, are told apart, tested under `/bin/bash` for Bash scripts.
-- [ ] `wipe-clean` in a subfolder records nothing for the repository;
+- [x] `wipe-clean` in a subfolder records nothing for the repository;
   `prune-branches` across several repositories and worktrees records per
   main repository and nothing for one it skipped or failed on.
-- [ ] `audit-repo` with findings is recorded and with a failed check is not;
-  `dotfiles-update` is recorded when only the drift audit reports problems.
-- [ ] A run recorded during `--forget` or `--move` is not lost; a truncated
+- [x] `audit-repo` with findings is recorded and with a failed check is not;
+  `dotfiles-update` is recorded when only the drift audit reports problems
+  (by review; it has no test harness).
+- [x] A run recorded during `--forget` or `--move` is not lost; a truncated
   last line or a write failure warns without failing the command.
-- [ ] `--add` tracks a repository with all its repo-scoped items due;
+- [x] `--add` tracks a repository with all its repo-scoped items due;
   `--forget` removes it and its records; `--move` moves them; a missing
   path shows as missing, and a single matching root commit suggests the
   move; several or no matches suggest nothing.
-- [ ] A cleanup run that finds nothing to clean is recorded; one where the
+- [x] A cleanup run that finds nothing to clean is recorded; one where the
   confirmation is declined is not.
-- [ ] Inside a repository, the default view lists due machine and
+- [x] Inside a repository, the default view lists due machine and
   repository items with last run dates; outside one, only machine items.
-- [ ] `--agenda` prints the due items, the `roadmaps` overview and Minne's
+- [x] `--agenda` prints the due items, the `roadmaps` overview and Minne's
   text agenda; without `~/minne/minne` it skips Minne silently; `--json`
   with `--agenda` fails with a clear message; the default view and JSON
   contain no Minne content.
-- [ ] The all view lists the Mac and every recorded repository; JSON output
+- [x] The all view lists the Mac and every recorded repository; JSON output
   matches it.
 - [ ] Using a skill listed in `cadence.txt` in Copilot and Claude Code is
   detected for the session's repository without the skill referring to this
@@ -260,8 +282,60 @@ None.
   credited by a later turn.
 - [ ] If the skill hooks rely on undocumented payload fields, the tool
   updates review's live checks get a read-only row for them.
-- [ ] Due roadmap routines appear through a shared structured query, the
+- [x] Due roadmap routines appear through a shared structured query, the
   same in the default view, the all view and JSON, including a routine
   never done.
-- [ ] The maintenance cost review's steps include the cadence check.
-- [ ] Tests isolate `HOME` and state; help, completion and docs are updated.
+- [x] The maintenance cost review's steps include the cadence check.
+- [x] Tests isolate `HOME` and state; help, completion and docs are updated.
+
+## Progress
+
+- 2026-12-14: Phase 1 built in the `run-cadence` worktree, not yet
+  committed: cadence in the registry (`scripts/lib/command_help.py`), the
+  locked run log and recorder (`scripts/lib/run_cadence.py`), the shared
+  routine query (`scripts/roadmaps.py`), `dotfiles-due` with `--all`,
+  `--json`, `--agenda`, `--add`, `--forget` and `--move`, and recording in
+  `clean-caches`, `clean-docker`, `clean-agents`, `wipe-clean`,
+  `prune-branches`, `audit-repo` and `dotfiles-update`. Docs:
+  `docs/dotfiles-due.md`, with pointers from the README, `docs/cleanup.md`,
+  `docs/audit-repo.md` and `docs/prune-branches.md`. Phase 2 (skills, hooks,
+  `--done`) has not started.
+
+## Surprises
+
+- Setting `XDG_STATE_HOME` for tests moved mise's cache under the `/var`
+  symlink, which `clean-caches` refuses. Tests use `DOTFILES_STATE_HOME`
+  instead, which replaces the whole state folder.
+- A test that clears the environment also drops the runner's
+  `DOTFILES_STATE_HOME`; `test_clean_docker` wrote to the real run log this
+  way. `scripts/run-tests.py` now fails when the real log changes during a
+  run.
+- `clean-agents` names its Trash folder to the second, so two confirmed
+  chat cleanups in the same second failed with "File exists". Fixed
+  separately on `master` (80f88e5), as was ShellCheck 0.12.0's SC2337
+  (4cce227).
+- `roadmaps` exits 1 without `roadmap-paths`, which made `--agenda` fail on
+  a Mac without it; `--agenda` now skips that part, as it does Minne.
+
+- A review found that `prune-branches` recorded an `empty` run, and exited 0,
+  when Git could not read a repository's branches; it now reports the
+  repository as failed. `update.sh` also left several steps out of
+  `FAILED_STEPS`, including `pnpm store prune` and re-pointing `fnm`.
+
+## Evidence
+
+- Full suite: 1055 tests passed, none skipped (`python3 scripts/run-tests.py`).
+- Recording tests: `test_dotfiles_due.py`, and one each in
+  `test_clean_caches.py`, `test_clean_docker.py`, `test_clean_agents.py`
+  (packages and chats), `test_clean_tools.py` (`wipe-clean`),
+  `test_prune_branches.py` and `test_audit_repo.py`.
+- Mutation checks failed as expected: dropping the confirmation or
+  narrowing check in `clean-agents`, the repository-root check in
+  `wipe-clean`, the default-builder and default-context checks in `clean-docker`, the lock in
+  `append`, and isolation in `test_clean_docker` (caught by the runner).
+- ShellCheck: no warnings. `/bin/bash -n` passes for the changed Bash
+  scripts.
+- Untested: `dotfiles-update` recording (`macos/update.sh` has no test
+  harness; recording happens before the drift audit and only when no step
+  failed and `--skip-os-updates` was not given), and the lock test's
+  negative check is bounded at 0.5 s.

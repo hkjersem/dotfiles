@@ -21,6 +21,7 @@ from lib import chat_cleanup  # noqa: E402
 from lib import command_help, orphan_caches  # noqa: E402
 from lib.agent_storage import report_agents, storage_info  # noqa: E402
 from lib.filesystem import age_arg, display, human_size, prevent_cloud_downloads  # noqa: E402
+import run_cadence  # noqa: E402
 
 
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -245,6 +246,8 @@ def package_plan(keep_versions, dry_run=True):
     output.section("Installed packages")
     total = selected_bytes = 0
     targets = []
+    # An older package kept only by --keep-version narrows the run, so it does not count for dotfiles-due.
+    narrowed = False
     for path, allocated, markers in packages:
         reasons = []
         if path.name in newest[path.parent]:
@@ -255,6 +258,7 @@ def package_plan(keep_versions, dry_run=True):
             reasons.append("distribution override")
         if markers:
             reasons.append("in-use marker (ownership unverified)")
+        narrowed |= reasons == ["explicit version protection"] and path.name in keep_versions
         label = "Retain" if reasons else "Remove"
         folder = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else str(path)
         output.row("info" if reasons else "warn", label,
@@ -279,7 +283,11 @@ def package_plan(keep_versions, dry_run=True):
     if warnings:
         output.note("Nothing cleaned: resolve incomplete inspection first.")
         return 1
-    if dry_run or not targets:
+    if dry_run:
+        return 0
+    if not targets:
+        if not narrowed:
+            run_cadence.record("clean-agents copilot-packages", "empty")
         return 0
     require_offline()
     plans = [removal_plan(path) for path in targets]
@@ -295,6 +303,8 @@ def package_plan(keep_versions, dry_run=True):
         require_offline()
         remove_package(plan)
         output.row("ok", plan.root.name, "Older package removed")
+    if not narrowed:
+        run_cadence.record("clean-agents copilot-packages", "completed")
     return 0
 
 
@@ -338,7 +348,14 @@ def chat_cleanup_plan(args):
         return 1
     output.section("Summary")
     output.note(f"Selected: {len(selected)}; kept: {len(kept)}.", indent=2)
-    if args.dry_run or not selected:
+    item = f"clean-agents {args.only}"
+    # Narrowed to some projects, a run does not cover the item.
+    counts = not (args.project or args.exclude_project)
+    if args.dry_run:
+        return 0
+    if not selected:
+        if counts:
+            run_cadence.record(item, "empty")
         return 0
 
     def revalidate():
@@ -348,9 +365,19 @@ def chat_cleanup_plan(args):
             raise OSError("Inspection became incomplete after preview; nothing changed")
         return result
 
+    confirmed = []
+
+    def confirm(prompt):
+        confirmed.append(confirm_cleanup(prompt))
+        return confirmed[-1]
+
     if provider == "copilot":
-        return chat_cleanup.apply_copilot(newest_runtime(), selected, revalidate, confirm_cleanup)
-    return chat_cleanup.apply_codex(selected, revalidate, confirm_cleanup)
+        status = chat_cleanup.apply_copilot(newest_runtime(), selected, revalidate, confirm)
+    else:
+        status = chat_cleanup.apply_codex(selected, revalidate, confirm)
+    if status == 0 and confirmed and confirmed[-1] and counts:
+        run_cadence.record(item, "completed")
+    return status
 
 
 def main(argv=None):

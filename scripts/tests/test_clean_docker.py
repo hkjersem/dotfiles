@@ -40,7 +40,10 @@ class CleanDockerTests(unittest.TestCase):
         self.confirm = patch.object(DOCKER, "confirm_cleanup", return_value=True).start()
         self.addCleanup(patch.stopall)
         patch.object(DOCKER.subprocess, "run", side_effect=self.native).start()
-        patch.dict(os.environ, {}, clear=True).start()
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.log = Path(state.name) / "runs.jsonl"
+        patch.dict(os.environ, {"DOTFILES_STATE_HOME": state.name}, clear=True).start()
         patch.object(DOCKER.time, "time", return_value=1767225600).start()  # 1 January 2026, UTC.
 
     def native(self, command, **kwargs):
@@ -563,6 +566,48 @@ class CleanDockerTests(unittest.TestCase):
         self.assertIn("Nothing eligible to clean.", text)
         self.confirm.assert_not_called()
         self.assertEqual(self.prunes(), [])
+
+    def test_build_cache_runs_are_recorded_only_for_the_default_builder(self):
+        def outcomes():
+            return [json.loads(line)["outcome"] for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+        self.confirm.return_value = False
+        for args in (("--only", "build-cache", "--dry-run"), ("--only", "build-cache"), ("--only", "dangling-images")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_command(*args)[0], 0)
+                self.assertEqual(outcomes(), [])
+        self.confirm.return_value = True
+        self.assertEqual(self.run_command("--only", "build-cache", "--builder", "local")[0], 0)
+        self.assertEqual(self.run_command("--only", "build-cache")[0], 0)
+        self.assertEqual(outcomes(), ["completed"])
+        self.records = [{"Reclaimable": False, "Shared": False, "Type": "regular"}]
+        code, text = self.run_command("--only", "build-cache")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing eligible to clean.", text)
+        self.assertEqual(outcomes(), ["completed", "empty"])
+
+    def test_dangling_image_runs_are_recorded_only_for_the_current_context(self):
+        def outcomes():
+            rows = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+            return [(row["item"], row["outcome"]) for row in rows]
+
+        self.confirm.return_value = False
+        for args in (("--only", "dangling-images", "--dry-run"), ("--only", "dangling-images")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_command(*args)[0], 0)
+                self.assertEqual(outcomes(), [])
+        self.confirm.return_value = True
+        for narrowed in (("--context", "local"), ("--older-than", "365d")):
+            self.assertEqual(self.run_command("--only", "dangling-images", *narrowed)[0], 0)
+        self.assertEqual(outcomes(), [])
+        self.assertEqual(self.run_command("--only", "dangling-images")[0], 0)
+        self.assertEqual(outcomes(), [("clean-docker dangling-images", "completed")])
+        self.ids = []
+        code, text = self.run_command("--only", "dangling-images")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing eligible to clean.", text)
+        self.assertEqual(outcomes(), [("clean-docker dangling-images", "completed"),
+                                      ("clean-docker dangling-images", "empty")])
 
     def test_endpoint_and_builder_changes_after_confirmation_stop_deletion(self):
         for change in ("context", "builder"):

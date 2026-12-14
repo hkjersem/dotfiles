@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import output  # noqa: E402
 from lib import command_help  # noqa: E402
 from lib.filesystem import ScanProgress, cache_locations, display, human_size, scan_sizes  # noqa: E402
-from lib import orphan_caches  # noqa: E402
+from lib import orphan_caches, run_cadence  # noqa: E402
 
 
 @dataclass
@@ -770,7 +770,10 @@ def main(argv=None):
         if not args.dry_run:
             output.note("Nothing cleaned: resolve the failed checks first.")
         return 1
-    if args.dry_run or not rows:
+    if args.dry_run:
+        return 0
+    if not rows:
+        run_cadence.record("clean-caches", "empty")
         return 0
     if not confirm_cleanup():
         return 0
@@ -795,6 +798,8 @@ def main(argv=None):
         except OSError as exc:
             failures += 1
             output.row("fail", cleaner.name, display(exc))
+    if not failures:
+        run_cadence.record("clean-caches", "completed")
     return 1 if failures else 0
 
 

@@ -34,10 +34,11 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 ## Now
 
 - [Review older agent conversations](roadmap/agent-conversation-cleanup.md) · active · investigation · Review and confirmed cleanup implemented (Copilot delete with Trash copy, Codex archive, Claude native setting); real runs done, awaiting the owner's acceptance. Claude app stores are not yet inventoried. · **blocked:** Claude desktop and account histories need a safe metadata-only source.
+- [Run cadence for commands and skills](roadmap/run-cadence.md) · active · Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
 
 ## Next
 
-- [Run cadence for commands and skills](roadmap/run-cadence.md) · ready · Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
+_Nothing committed._
 
 ## Routines
 

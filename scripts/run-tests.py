@@ -5,8 +5,10 @@ Each test file is split into batches of a few tests, and each batch runs in its
 own `python3 -B -m unittest` process, so tests stay as isolated as in a serial
 run; most of their time is spent waiting on the scripts they start. Failing
 batches print their unittest output in full. Skipped tests are counted, since a
-skip is an unverified case rather than a pass. Tests run with TZ=UTC, as in CI. Exits 1 when a test fails or
-errors, 2 on usage errors.
+skip is an unverified case rather than a pass. Tests run with TZ=UTC, as in CI, and
+with DOTFILES_STATE_HOME in a temporary folder; the run fails if the real
+dotfiles-due run log changes meanwhile. Exits 1 when a test fails or errors, 2
+on usage errors.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -27,6 +30,7 @@ TESTS = ROOT / "scripts" / "tests"
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import output  # noqa: E402
 import command_help  # noqa: E402
+import run_cadence  # noqa: E402
 
 RUNNING = set()
 LOCK = threading.Lock()
@@ -55,19 +59,30 @@ def batches(ids: list, size: int) -> list:
 def run_batch(tests: list) -> dict:
     # Same zone as CI, so local runs catch tests that only pass in the Mac's own zone.
     env = dict(os.environ, TZ="UTC", PYTHONPATH=os.pathsep.join(filter(None, [str(TESTS), os.environ.get("PYTHONPATH")])))
-    process = subprocess.Popen([sys.executable, "-B", "-m", "unittest", *tests], cwd=ROOT, env=env,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True)
-    with LOCK:
-        RUNNING.add(process)
-    text, _ = process.communicate()
-    with LOCK:
-        RUNNING.discard(process)
+    # Commands record cadence runs; keep tests that do not isolate HOME away from the real run log.
+    with tempfile.TemporaryDirectory(prefix="run-tests-state.") as state:
+        env["DOTFILES_STATE_HOME"] = state
+        process = subprocess.Popen([sys.executable, "-B", "-m", "unittest", *tests], cwd=ROOT, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True)
+        with LOCK:
+            RUNNING.add(process)
+        text, _ = process.communicate()
+        with LOCK:
+            RUNNING.discard(process)
     ran = re.search(r"^Ran (\d+) tests?", text, re.M)
     skipped = re.search(r"skipped=(\d+)", text)
     return {"tests": tests, "ok": process.returncode == 0, "output": text,
             "ran": int(ran.group(1)) if ran else 0, "skipped": int(skipped.group(1)) if skipped else 0,
             "failed": len(re.findall(r"^(?:FAIL|ERROR): ", text, re.M)) or (process.returncode != 0)}
+
+
+def fingerprint(path: Path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_size, stat.st_mtime_ns
 
 
 def duration(seconds: float) -> str:
@@ -93,6 +108,8 @@ def main(argv=None) -> int:
         parser.error("--jobs and --batch must be positive")
 
     start = time.monotonic()
+    real_log = run_cadence.state_dir() / "runs.jsonl"
+    before = fingerprint(real_log)
     ids = test_ids(args.pattern)
     if not ids:
         print(f"Error: no tests match {args.pattern}", file=sys.stderr)
@@ -131,6 +148,11 @@ def main(argv=None) -> int:
         print(f"  {output.mark('warn')} {skipped} skipped, not verified")
     if ran != len(ids) and not failed:
         print(f"  {output.mark('fail')} expected {len(ids)} tests, ran {ran}")
+        failed = [True]
+    if fingerprint(real_log) != before:
+        # A test reached the recorder without DOTFILES_STATE_HOME, for example by clearing the environment.
+        print(f"  {output.mark('fail')} a test wrote to the real run log, {real_log}; "
+              "rerun if a maintenance command ran meanwhile")
         failed = [True]
     output.note(duration(time.monotonic() - start), indent=4)
     return 1 if failed else 0

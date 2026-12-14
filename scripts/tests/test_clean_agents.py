@@ -291,6 +291,33 @@ class PackagePlanTests(unittest.TestCase):
         self.assertTrue(all(path.is_dir() for path in kept))
         self.assertEqual(conversation.read_text(), "keep chat")
 
+    def test_package_runs_are_recorded_only_when_confirmed_or_nothing_is_older(self):
+        log = self.root / ".local/state/dotfiles/runs.jsonl"
+
+        def outcomes():
+            return [json.loads(line)["outcome"] for line in log.read_text().splitlines()] if log.exists() else []
+
+        for version in ("1.0.1", "1.0.2", "1.0.3"):
+            self.package(version)
+        for args, confirm in ((("--dry-run",), True), (("--only", "copilot-packages"), False),
+                              (("--only", "copilot-packages", "--keep-version", "1.0.1"), True)):
+            with patch.object(AGENTS, "require_offline"), \
+                    patch.object(AGENTS, "confirm_cleanup", return_value=confirm):
+                self.assertEqual(self.invoke(*args)[0], 0)
+            self.assertEqual(outcomes(), [])
+        # A version in use through COPILOT_CLI_VERSION is kept without narrowing the run.
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True), \
+                patch.dict(os.environ, {"COPILOT_CLI_VERSION": "1.0.1"}):
+            self.assertEqual(self.invoke("--only", "copilot-packages")[0], 0)
+        self.assertEqual(outcomes(), ["empty"])
+        # Pinning a version that is kept anyway does not narrow the run either.
+        for extra in (("--keep-version", "1.0.3"), ()):
+            with patch.object(AGENTS, "require_offline"), \
+                    patch.object(AGENTS, "confirm_cleanup", return_value=True):
+                self.assertEqual(self.invoke("--only", "copilot-packages", *extra)[0], 0)
+        self.assertEqual(outcomes(), ["empty", "completed", "empty"])
+
     def test_changed_plan_or_new_user_after_confirmation_prevents_deletion(self):
         oldest = self.package("1.0.1")
         for version in ("1.0.2", "1.0.3"):
@@ -703,6 +730,37 @@ class ChatCleanupTests(unittest.TestCase):
         self.assertIn("changed after preview", stderr.getvalue())
         self.assertTrue((self.state / session).is_dir())
         self.assertFalse((self.root / ".Trash").exists())
+
+    def test_confirmed_unnarrowed_chat_cleanup_is_recorded(self):
+        log = self.root / ".local/state/dotfiles/runs.jsonl"
+
+        def outcomes():
+            return [json.loads(line)["outcome"] for line in log.read_text().splitlines()] if log.exists() else []
+
+        def rpc(runtime, action, ids):
+            if action == "delete":
+                for session in ids:
+                    shutil.rmtree(self.state / session)
+            return {"inUse": [], "freedBytes": {}}
+
+        self.chat(1, cwd="/work/1")
+        command = ("--only", "copilot-chats", "--older-than", "1d")
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
+                patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            for args, confirm in (((*command, "--dry-run"), True), (command, False),
+                                  ((*command, "--project", "/work/1"), True)):
+                with self.subTest(args=args, confirm=confirm):
+                    self.assertEqual(self.invoke(*args, confirm=confirm)[0], 0)
+                    self.assertEqual(outcomes(), [])
+            self.assertFalse(any(self.state.iterdir()))
+            self.chat(2)
+            result = self.invoke(*command, confirm=True)
+            self.assertEqual(result[0], 0, result[1] + result[2])
+            self.assertEqual(outcomes(), ["completed"])
+            self.assertEqual(self.invoke(*command)[0], 0)
+            self.assertEqual(outcomes(), ["completed", "empty"])
+        [first, *_] = map(json.loads, log.read_text().splitlines())
+        self.assertEqual(first["item"], "clean-agents copilot-chats")
 
     def test_codex_archives_only_idle_unqueued_threads(self):
         Chat = AGENTS.chat_cleanup.codex_chats.__globals__["Chat"]

@@ -38,6 +38,7 @@ commit or another install. Shell settings may require a new shell.
 | `dotfiles-defaults` | Apply macOS system preferences |
 | `dotfiles-audit` | Check for drift between repo and installed state (includes skills) |
 | `dotfiles-profile` | Show or choose the machine's personal/work profile |
+| `dotfiles-due` | List maintenance commands and roadmap routines that are due on this Mac and in the current repository; `--all` shows every item with last run and next due dates |
 | `roadmaps` | Show overdue, due-today and upcoming items, items awaiting acceptance, work in progress and errors across `roadmap` skill roadmaps in the repositories, or folders whose direct subfolders are repositories, listed one per line in the machine-local `~/.config/dotfiles/roadmap-paths`; or pass paths directly. Finds `roadmap.md` or `roadmaps.md` (any casing) at the root or in `docs/`, `tasks/` or `planning/`, with briefs in `roadmap/` beside the index or at the repository root. Add `--check` for detailed validation |
 
 The overview separates overdue items, items due today, and future-dated items
@@ -68,8 +69,17 @@ The commands from this repository, including `dotfiles-*`, print their options
 with `--help`, and zsh completes them: type `pmu --` and press Tab. Flags a
 command does not accept turn red as you type.
 
+`dotfiles-update`, `clean-caches`, `clean-docker`, `clean-agents`,
+`audit-repo`, `prune-branches` and `wipe-clean --older-than` record their
+successful runs in `~/.local/state/dotfiles/runs.jsonl`; dry runs, declined
+confirmations and failures do not count. `dotfiles-due` uses these records to
+show what is due, with `--json` for agents and `--agenda` to add the `roadmaps`
+overview. See [docs/dotfiles-due.md](docs/dotfiles-due.md) for intervals and
+what counts as a run.
+
 Use `dotfiles-update --skip-os-updates` to skip macOS updates and their restart
 prompt while still updating App Store apps, Command Line Tools, and other tools.
+Such a run is not recorded as a completed update.
 
 `dotfiles-update` updates installed software, not this Git checkout. To get new
 dotfiles and reapply their symlinks:
@@ -429,7 +439,7 @@ branch's linked worktree is removed first, and only when it has no
 uncommitted changes or unique commits; ignored generated artifacts such as
 `node_modules/` are discarded with it.
 Deleted branches are logged in `.git/prune-branches.log` for recovery. Exit
-status is 1 when a fetch or deletion fails.
+status is 1 when a fetch, a read of branches or worktrees, or a deletion fails.
 `--include-detached` optionally removes clean detached linked worktrees
 whose HEAD is contained in a freshly confirmed remote branch. Main/invoking
 worktrees, locks, unfinished Git operations and worktree-only history/refs

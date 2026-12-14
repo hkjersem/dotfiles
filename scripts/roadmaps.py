@@ -26,7 +26,7 @@ import os
 import shlex
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 SKILL_SCRIPT = Path(__file__).resolve().parents[1] / "agents/skills/roadmap/scripts/roadmap.py"
 _spec = importlib.util.spec_from_file_location("roadmap_skill", SKILL_SCRIPT)
@@ -128,6 +128,74 @@ def find_roadmaps(folder: str, problems: List[str]) -> List[argparse.Namespace]:
             for roadmap in repository_roadmaps(os.path.join(folder, n), problems)]
 
 
+def configured_entries() -> Optional[List[str]]:
+    """Paths listed in the roadmap-paths file, or None when it does not exist."""
+    config = config_path()
+    if not os.path.isfile(config):
+        return None
+    with open(config, encoding="utf-8") as handle:
+        return [line.strip() for line in handle
+                if line.strip() and not line.strip().startswith("#")]
+
+
+def discover(entries: List[str], problems: List[str], notes: List[str],
+             require: bool = False) -> List[argparse.Namespace]:
+    """Distinct roadmaps in `entries`; `require` makes missing paths and empty ones problems."""
+    roadmaps: List[argparse.Namespace] = []
+    seen = set()
+    for entry in entries:
+        folder = os.path.abspath(os.path.expanduser(entry))
+        if not os.path.isdir(folder):
+            (problems if require else notes).append(f"{entry}: not a directory")
+            continue
+        output.progress(f"Finding roadmaps in {home_short(folder)}…")
+        try:
+            found = find_roadmaps(folder, problems)
+        finally:
+            output.progress_done()
+        if require and not found:
+            problems.append(f"{home_short(folder)}: no managed roadmap found")
+        for repo in found:
+            index = os.path.realpath(os.path.join(repo.root, repo.index))
+            if index not in seen:
+                seen.add(index)
+                roadmaps.append(repo)
+    return roadmaps
+
+
+def due_routines(roadmaps: List[argparse.Namespace], today: datetime.date) -> Tuple[List[dict], List[str]]:
+    """Open committed routines that are due today or earlier, or were never done.
+
+    Each is a dict with repository, slug, title, every, last_done and next_due (ISO dates or None).
+    Roadmaps that cannot be read are reported as problems, not raised.
+    """
+    routines: List[dict] = []
+    problems: List[str] = []
+    for repo in roadmaps:
+        try:
+            report, briefs = rm.check_report(repo)
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{home_short(repo.root)}: cannot read the roadmap: {exc}")
+            continue
+        if report.errors:
+            problems.append(f"{home_short(repo.root)}: {len(report.errors)} roadmap error(s); "
+                            f"run roadmaps --check {shlex.quote(repo.root)}")
+        for brief in briefs:
+            if not brief.routine or rm.horizon(brief) != "routines":
+                continue
+            due = brief.next_due()
+            never = due is None and not brief.get("last_done") and rm.parse_every(brief.get("every"))
+            if not never and (due is None or due > today):
+                continue
+            routines.append({
+                "repository": repo.root, "slug": brief.slug, "title": brief.title,
+                "every": brief.get("every"), "last_done": brief.get("last_done") or None,
+                "next_due": due.isoformat() if due else None,
+            })
+    routines.sort(key=lambda routine: (routine["next_due"] or "", routine["repository"], routine["slug"]))
+    return routines, problems
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="roadmaps",
                                      description=command_help.description("roadmaps") + "\n\n" +
@@ -156,38 +224,15 @@ Exit status: 0 success; 1 errors or no roadmaps in check/sync; 2 usage; 130 Ctrl
         print("--today must be a YYYY-MM-DD date.")
         return 1
 
-    entries = list(args.paths)
-    if not entries:
-        config = config_path()
-        if not os.path.isfile(config):
-            print(f"No paths given and {home_short(config)} does not exist. List repositories, "
-                  "or folders that contain them, there one per line (`#` starts a comment).")
-            return 1
-        with open(config, encoding="utf-8") as handle:
-            entries = [line.strip() for line in handle
-                       if line.strip() and not line.strip().startswith("#")]
+    entries = list(args.paths) or configured_entries()
+    if entries is None:
+        print(f"No paths given and {home_short(config_path())} does not exist. List repositories, "
+              "or folders that contain them, there one per line (`#` starts a comment).")
+        return 1
 
-    roadmaps: List[argparse.Namespace] = []
-    seen = set()
     notes: List[str] = []
     problems: List[str] = []
-    for entry in entries:
-        folder = os.path.abspath(os.path.expanduser(entry))
-        if not os.path.isdir(folder):
-            (problems if args.check or args.sync else notes).append(f"{entry}: not a directory")
-            continue
-        output.progress(f"Finding roadmaps in {home_short(folder)}…")
-        try:
-            found = find_roadmaps(folder, problems)
-        finally:
-            output.progress_done()
-        if (args.check or args.sync) and not found:
-            problems.append(f"{home_short(folder)}: no managed roadmap found")
-        for repo in found:
-            index = os.path.realpath(os.path.join(repo.root, repo.index))
-            if index not in seen:
-                seen.add(index)
-                roadmaps.append(repo)
+    roadmaps = discover(entries, problems, notes, require=args.check or args.sync)
 
     output.context(today.isoformat())
     quiet: List[str] = []

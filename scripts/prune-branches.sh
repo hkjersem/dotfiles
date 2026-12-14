@@ -207,13 +207,20 @@ for i in "${!REPOS[@]}"; do
   request_heads=""
   $FETCH && request_heads=$TMP/$i.requests
   sb_classify "$TMP/$i.snapshot" "$TMP/$i.failed" "$request_heads" > "$TMP/$i.plan"
-  N_CHECKED=$((N_CHECKED + $(sb_git for-each-ref --format=x refs/heads 2>/dev/null | wc -l)))
+  # The classifier reads branches and worktrees quietly; a failed read must not pass as a clean repository.
+  if heads=$(sb_git for-each-ref --format=x refs/heads 2> "$TMP/$i.read-errors") &&
+     sb_git worktree list --porcelain > /dev/null 2>> "$TMP/$i.read-errors"; then
+    heads=${heads//[!x]/}
+    N_CHECKED=$((N_CHECKED + ${#heads}))
+  else
+    : > "$TMP/$i.read-failed"
+  fi
 done
 
 # ── Report ────────────────────────────────────────────────────────────────────
 
 N_DELETE=0; N_DELETE_WT=0; N_DETACHED=0; N_BLOCKED=0; N_REVIEW=0; N_UNVERIFIED=0; N_HINT=0; N_RECENT=0; N_UNPUSHED_WT=0
-N_CLEAN=0; N_FETCH_FAILED=0; NO_REMOTE=()
+N_CLEAN=0; N_FETCH_FAILED=0; N_READ_FAILED=0; NO_REMOTE=()
 
 print_kind() {
   local file=$1 kind=$2 icon=$3 k name sha detail wt
@@ -243,6 +250,14 @@ for i in "${!REPOS[@]}"; do
     continue
   fi
   plan=$TMP/$i.plan
+  if [[ -e "$TMP/$i.read-failed" ]]; then
+    N_READ_FAILED=$((N_READ_FAILED + 1))
+    out_section "$name"
+    echo "  $OUT_FAIL Could not read branches or worktrees — repository left alone"
+    sed -n '1,2s/^/    /p' "$TMP/$i.read-errors"
+    : > "$plan"
+    continue
+  fi
   failed=""
   [[ -s "$TMP/$i.failed" ]] && failed=$(tr '\n' ' ' < "$TMP/$i.failed")
   if [[ -s "$plan" ]]; then
@@ -299,8 +314,20 @@ if [[ ${#NO_REMOTE[@]} -gt 0 ]]; then
 fi
 [[ "$N_FETCH_FAILED" -gt 0 ]] && out_row "$OUT_FAIL" "Fetch failed" "$N_FETCH_FAILED repositor$( [[ "$N_FETCH_FAILED" -eq 1 ]] && echo y || echo ies)"
 
+[[ "$N_READ_FAILED" -gt 0 ]] && out_row "$OUT_FAIL" "Read failed" "$N_READ_FAILED repositor$( [[ "$N_READ_FAILED" -eq 1 ]] && echo y || echo ies)"
+
 STATUS_CODE=0
-[[ "$N_FETCH_FAILED" -gt 0 ]] && STATUS_CODE=1
+[[ $((N_FETCH_FAILED + N_READ_FAILED)) -gt 0 ]] && STATUS_CODE=1
+
+# Each repository counts on its own: skipped, failed and --older-than narrowed runs record nothing.
+record_runs() {
+  local i
+  { $DRY_RUN || [[ -n "${SB_OLDER_THAN:-}" ]]; } && return 0
+  for i in "${!REPOS[@]}"; do
+    [[ "${STATUS[$i]}" == ok && ! -s "$TMP/$i.failed" && ! -e "$TMP/$i.apply-failed" && ! -e "$TMP/$i.read-failed" ]] || continue
+    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record prune-branches "$1" --repo "${REPOS[$i]}" || true
+  done
+}
 
 if [[ $((N_DELETE + N_DETACHED)) -eq 0 ]]; then
   echo ""
@@ -309,6 +336,7 @@ if [[ $((N_DELETE + N_DETACHED)) -eq 0 ]]; then
   else
     out_note "Nothing to delete. ${DIM}Only branches with a deleted remote branch are pruned; see --include-merged.${RESET}"
   fi
+  record_runs empty
   exit "$STATUS_CODE"
 fi
 $DRY_RUN && exit "$STATUS_CODE"
@@ -339,6 +367,7 @@ for i in "${!REPOS[@]}"; do
       printf '  %s %s: %s %s(%s)%s\n' "$OUT_OK" "$name" "$branch" "$DIM" "${sha:0:12}" "$RESET"
     else
       FAILED=$((FAILED + 1))
+      : > "$TMP/$i.apply-failed"
       printf '  %s %s: %s — %s\n' "$OUT_FAIL" "$name" "$branch" "$(printf '%s' "$error" | head -1)"
     fi
   done < "$TMP/$i.plan"
@@ -355,4 +384,5 @@ if [[ "$DELETED" -gt 0 ]]; then
   out_note "${DIM}Restore a branch with: git branch <name> <commit> (each repository logs them in .git/prune-branches.log)${RESET}"
 fi
 [[ "$FAILED" -gt 0 ]] && STATUS_CODE=1
+record_runs completed
 exit "$STATUS_CODE"

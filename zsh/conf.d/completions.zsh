@@ -5,7 +5,7 @@
 # the same list.
 typeset -ga dotfiles_commands=(
   agent-awake agent-sessions audit-repo clean-agents clean-caches clean-docker codex-resume copy-clean
-  dotfiles-audit dotfiles-defaults dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
+  dotfiles-audit dotfiles-defaults dotfiles-due dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
   files history-delete install-node nosync npm-globals-diff npm-release-age
   pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean
   zla zcode zopen zfork

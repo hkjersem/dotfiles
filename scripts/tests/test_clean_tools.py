@@ -4,6 +4,7 @@ import os
 import contextlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -250,6 +251,60 @@ exec "{sys.executable}" "$@"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("target was modified recently", result.stderr)
         self.assertFalse(self.selected_targets())
+
+    def test_wipe_records_a_run_only_with_age_from_the_repository_root(self):
+        self.mock_deletion()
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        subprocess.run(["git", "init", "-q", str(self.source)], env=self.env, check=True, capture_output=True)
+        for relative in ("build/file", "sub/dist/file"):
+            self.write(relative)
+        stamp = time.time() - 10 * 86400
+        for path in ("build/file", "build", "sub/dist/file", "sub/dist"):
+            os.utime(self.source / path, (stamp, stamp))
+
+        def runs():
+            log = state / "runs.jsonl"
+            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+        for args, answers in ((("--older-than", "7d", "--dry-run"), "y\n"), ((), "y\n"),
+                              (("--older-than", "7d"), "n\n")):
+            with self.subTest(args=args, answers=answers):
+                result = self.run_script("wipe-clean.sh", *args, answers=answers)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(runs(), [])
+        subfolder = subprocess.run(
+            ["/bin/bash", str(REPO / "scripts/wipe-clean.sh"), "--older-than", "7d"],
+            cwd=self.source / "sub", env=self.env, input="y\n", text=True, capture_output=True, timeout=20)
+        self.assertEqual(subfolder.returncode, 0, subfolder.stderr)
+        self.assertIn("./dist", self.selected_targets())
+        self.assertEqual(runs(), [])
+
+        result = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in ("build/file", "build", "sub/dist/file", "sub/dist"):
+            os.utime(self.source / path, None)
+        empty = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertEqual([(run["item"], run["outcome"], run["repo"]) for run in runs()],
+                         [("wipe-clean", "completed", str(self.source.resolve())),
+                          ("wipe-clean", "empty", str(self.source.resolve()))])
+
+    def test_wipe_records_nothing_from_a_linked_worktree(self):
+        self.mock_deletion()
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        for args in (("init", "-q", str(self.source)), ("-C", str(self.source), "commit", "-q", "--allow-empty",
+                     "-m", "x"), ("-C", str(self.source), "worktree", "add", "-q", str(self.root / "linked"))):
+            subprocess.run(["git", *args], env=self.env, check=True, capture_output=True)
+        result = subprocess.run(
+            ["/bin/bash", str(REPO / "scripts/wipe-clean.sh"), "--older-than", "7d"],
+            cwd=self.root / "linked", env=self.env, input="y\n", text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((state / "runs.jsonl").exists())
+        main = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
+        self.assertEqual(main.returncode, 0, main.stderr)
+        self.assertTrue((state / "runs.jsonl").exists())
 
     def test_wipe_age_empty_selection_cancellation_and_invalid_age(self):
         self.mock_deletion()
