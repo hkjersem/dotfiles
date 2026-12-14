@@ -25,7 +25,10 @@ expect today, and lists changes worth adopting. It covers:
   repeated regressions into a durable safeguard.
 - **Hooks, MCP servers, plugins and custom agents:** new or changed features in
   the agents we use that should be managed here. The repo manages none of them
-  yet, so a finding becomes a proposal, not a change.
+  yet, so a finding becomes a proposal, not a change. Once `dotfiles-due`
+  records skill runs ([Run cadence](run-cadence.md)), check whether Codex has
+  gained a skill tool event; if so, propose replacing its `--done`-only
+  recording with a hook.
 - **Agents:** which agents are in use. Add providers that we have adopted and
   remove providers that we no longer use. Include the GitHub Copilot app
   (`com.github.githubapp`): it shares `~/.copilot` session state, registers

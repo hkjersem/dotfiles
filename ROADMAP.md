@@ -37,7 +37,7 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 
 ## Next
 
-- [Run cadence for commands and skills](roadmap/run-cadence.md) · planned · Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
+- [Run cadence for commands and skills](roadmap/run-cadence.md) · ready · Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
 
 ## Routines
 
