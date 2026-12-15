@@ -82,10 +82,14 @@ repo's scripts still match them.
 4. Run every [live check](#live-checks), also when no release looked relevant:
    changelogs rarely mention internal APIs, and unit tests use fakes that
    cannot notice upstream changes.
-5. Ignore releases that change nothing the repo uses.
-6. Report findings briefly. For each one, either propose a change or say it
+5. For every wrapper and integration above, check whether a new native
+   feature now covers what the custom code does. If it does, propose
+   retiring the custom code rather than keeping both; note any gap the
+   native feature leaves. The owner decides.
+6. Ignore releases that change nothing the repo uses.
+7. Report findings briefly. For each one, either propose a change or say it
    needs nothing.
-7. Add a dated line to the Log listing the releases reviewed, the baselines
+8. Add a dated line to the Log listing the releases reviewed, the baselines
    and the outcome.
 
 ## Live checks
