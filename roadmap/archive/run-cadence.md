@@ -1,13 +1,13 @@
 ---
 title: Run cadence for commands and skills
-status: active
+status: done
 summary: Record when maintenance commands and skills last ran on this Mac and in each repository, and show what is due.
 kind: feature
 ---
 
 # Run cadence for commands and skills
 
-[Roadmap](../ROADMAP.md)
+[Roadmap](../../ROADMAP.md)
 
 ## Outcome
 
@@ -291,6 +291,9 @@ None.
   narrowed one does not; they run against the installed skill, so they are
   run from `~/.dotfiles` once the branch is merged.
 - 2026-12-15: Merged to `master`; the `doc-sync` evals pass (see Evidence).
+- 2026-12-15: Accepted by the owner. Maintained docs:
+  [dotfiles-due](../../docs/dotfiles-due.md) and the Cadence section of
+  [agent skills](../../docs/agent-skills.md#cadence).
 
 ## Surprises
 
