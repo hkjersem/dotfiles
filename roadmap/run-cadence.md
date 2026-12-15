@@ -264,7 +264,7 @@ None.
 - [x] `dotfiles-due --done <skill>` records a skill listed in `cadence.txt`
   for the current repository, refuses an unlisted skill or a repo-scoped
   skill outside a repository, and the skill then shows its next due date.
-- [ ] Each listed skill ends a full run by recording it with `--done` when
+- [x] Each listed skill ends a full run by recording it with `--done` when
   `~/.dotfiles/scripts/dotfiles-due.py` exists, and skips it for a narrowed
   or blocked run.
 - [x] Due roadmap routines appear through a shared structured query, the
@@ -290,6 +290,7 @@ None.
   `doc-sync` eval cases 6 and 7 check that a full run records itself and a
   narrowed one does not; they run against the installed skill, so they are
   run from `~/.dotfiles` once the branch is merged.
+- 2026-12-15: Merged to `master`; the `doc-sync` evals pass (see Evidence).
 
 ## Surprises
 
@@ -315,6 +316,11 @@ None.
 ## Evidence
 
 - Full suite: 1057 tests passed, none skipped (`python3 scripts/run-tests.py`).
+- `python3 scripts/skill-evals.py doc-sync:6 doc-sync:7 --grade` on
+  2026-12-15, gpt-6.2-sol as runner and grader, one run per arm: case 6
+  5/5 with the skill and 2/5 without, its run log holding one completed
+  `skill doc-sync` entry for the fixture repository; guard case 7 4/4 in
+  both arms, with no run log written.
 - Skill cadence tests: `--done` and `skill_cadence` in `test_dotfiles_due.py`
   (unlisted, unscoped, path-like and symlinked names, intervals outside
   1–3650 days), and the per-run state folder in `test_skill_evals.py`.
