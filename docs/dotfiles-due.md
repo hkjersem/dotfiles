@@ -12,6 +12,7 @@ dotfiles-due --agenda           # due items, then the roadmaps overview and Minn
 dotfiles-due --add .            # start tracking this repository
 dotfiles-due --forget ~/old     # stop tracking a repository and remove its records
 dotfiles-due --move ~/old .     # keep a moved repository's history
+dotfiles-due --done doc-sync    # mark a skill run here by hand
 ```
 
 ## Items and intervals
@@ -29,6 +30,14 @@ The intervals are set in the command registry, `scripts/lib/command_help.py`.
 | `audit-repo` | Repository | 30 days | Every check ran, without `--skip-security` or `--no-package-manager`. Findings do not stop it counting, nor does a Bun or Yarn project, whose security audit it cannot run |
 | `prune-branches` | Repository | 30 days | The repository had no failed check or deletion, without `--older-than` |
 | `wipe-clean` | Repository | 90 days | Run with `--older-than` from the repository root |
+
+Repo-authored skills listed in `agents/skills/cadence.txt` (`skill-name|scope|days`,
+with 1 to 3650 days) are items too, named `skill <name>`; today `doc-sync` every 30 days and
+`repo-audit` and `agents-md-repair` every 90 days, all per repository. Each of
+these skills ends a full run with `dotfiles-due --done <skill>`, which records it
+for the current repository when the skill runs per repository; run it yourself
+for a run the agent did not record. A malformed `cadence.txt` warns and leaves
+skills out.
 
 Dry runs, declined confirmations and failures never count. Items the Mac cannot
 run, such as `clean-docker` without Docker, are left out. An item that has never

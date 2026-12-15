@@ -189,6 +189,19 @@ When the same kind of drift appears several times or has happened before,
 propose an automated check (a test that paths in docs exist, that help lists
 every flag) instead of only fixing the instances.
 
+## Record the run
+
+If `$HOME/.dotfiles/scripts/dotfiles-due.py` exists and this run covered the
+whole repository, report-only included, run this from inside the repository so
+the run counts towards when the skill is next due:
+
+```bash
+python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done doc-sync
+```
+
+Skip it for a narrowed or blocked run. A failure here does not change the
+result; mention it in the report.
+
 ## Report
 
 Return the report in the response; write it to a file only when asked. Keep

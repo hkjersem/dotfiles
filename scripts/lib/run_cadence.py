@@ -19,6 +19,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,58 @@ import command_help  # noqa: E402
 
 OUTCOMES = ("completed", "empty", "skipped", "unavailable", "cancelled", "failed")
 RECORDED = ("completed", "empty")
+SKILL_CADENCE = Path(__file__).resolve().parents[2] / "agents" / "skills" / "cadence.txt"
+SKILL = "skill"
+# Skill names as the skills scripts validate them; the cap keeps due dates within the calendar.
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+MAX_DAYS = 3650
+
+
+def skill_cadence(path: Optional[Path] = None) -> Dict[str, command_help.Cadence]:
+    """Repo-authored skills with a cadence, by skill name; raises ValueError for a malformed line."""
+    path = path or SKILL_CADENCE
+    skills: Dict[str, command_help.Cadence] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return skills
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("|")
+        if (len(parts) != 3 or not is_skill(path.parent, parts[0])
+                or parts[1] not in ("machine", "repo") or not parts[2].isdigit()
+                or not 1 <= int(parts[2]) <= MAX_DAYS or parts[0] in skills):
+            raise ValueError(f"{path}:{number}: expected skill-name|repo or machine|1-{MAX_DAYS} days "
+                             f"for a repo-authored skill listed once: {line}")
+        skills[parts[0]] = command_help.Cadence(parts[1], int(parts[2]),
+                                                f"the {parts[0]} skill, or dotfiles-due --done {parts[0]}",
+                                                parts[0])
+    return skills
+
+
+def is_skill(root: Path, name: str) -> bool:
+    """Whether `name` is a skill folder directly in `root` whose SKILL.md stays inside it."""
+    if not SKILL_NAME.fullmatch(name):
+        return False
+    skill = root / name / "SKILL.md"
+    return skill.is_file() and skill.resolve().is_relative_to(root.resolve())
+
+
+def items() -> Dict[str, Tuple[str, command_help.Cadence]]:
+    """Every cadence item by ID, with the command or `skill` it belongs to.
+
+    A malformed skill list warns and leaves skills out, so recording a command never fails on it.
+    """
+    found = {name: (command.name, item) for name, (command, item) in command_help.cadence_items().items()}
+    try:
+        skills = skill_cadence()
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        warn(f"skills without cadence: {exc}")
+        skills = {}
+    found.update((f"{SKILL} {name}", (SKILL, item)) for name, item in skills.items())
+    return found
 
 
 def state_dir() -> Path:
@@ -170,12 +223,12 @@ def rewrite(change) -> Tuple[List[dict], List[str]]:
 
 def record(item: str, outcome: str, repo: Optional[str] = None) -> bool:
     """Record one item's outcome; True when a run was written."""
-    items = command_help.cadence_items()
-    if item not in items:
+    known = items()
+    if item not in known:
         raise ValueError(f"unknown cadence item: {item}")
     if outcome not in OUTCOMES:
         raise ValueError(f"unknown outcome: {outcome}")
-    scope = items[item][1].scope
+    scope = known[item][1].scope
     if (scope == "repo") != (repo is not None):
         raise ValueError(f"{item} is {scope}-scoped; {'pass' if scope == 'repo' else 'omit'} the repository")
     if outcome not in RECORDED:
@@ -261,7 +314,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="run_cadence.py", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="action", required=True)
     record_parser = commands.add_parser("record", help="record one item's outcome")
-    record_parser.add_argument("item", choices=sorted(command_help.cadence_items()))
+    record_parser.add_argument("item", choices=sorted(items()))
     record_parser.add_argument("outcome", choices=OUTCOMES)
     record_parser.add_argument("--repo", metavar="PATH", help="repository path for repo-scoped items")
     args = parser.parse_args(argv)

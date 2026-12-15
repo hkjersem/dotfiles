@@ -78,37 +78,15 @@ JSON flag gives agents the same answer.
   failing the command that ran.
 - Skills (phase 2): only repo-authored skills in `agents/skills/` get a
   cadence. It is declared in a new `agents/skills/cadence.txt` (skill name,
-  scope, interval), so the skills themselves never refer to this repository.
-  Candidates: `repo-audit`, `doc-sync` and `agents-md-repair`, all per
-  repository.
-- Skill hooks (phase 2): `dotfiles-due` owns its own hook entries, separate
-  from `agent-awake`: a new `~/.copilot/hooks/dotfiles-due.json` for Copilot
-  and entries merged into `~/.claude/settings.json` for Claude Code, leaving
-  other hooks alone. `scripts/sync-agent-skills.sh`, which setup and update
-  already run, installs them without sudo, and `scripts/audit.sh` reports
-  missing or stale entries. The hook ignores skills not listed in
-  `cadence.txt`.
-- Shared hook code (phase 2): move `agent-awake.py`'s code for reading,
-  merging, detecting and removing its own hook entries in each agent's
-  configuration into a shared helper in `scripts/lib/` (for example
-  `agent_hooks.py`), used by both commands, instead of copying it. Each
-  command keeps its own entries, marker and hook actions; `agent-awake`'s
-  behaviour and tests must not change. The helper compares each owned
-  handler exactly (event, matcher and command), not just event names as
-  `agent-awake`'s `hooks_state()` does today, serialises edits to a shared
-  file such as `~/.claude/settings.json`, and leaves a malformed file
-  untouched with a warning. `sync-agent-skills.sh --dry-run` changes no hook
-  files.
-- Skill completion (phase 2): the signal is "loaded in a turn that ended
-  normally", not proof the skill's work finished. Automatic recording is
-  enabled for an agent only after its installed version's hook payloads are
-  checked; otherwise that agent uses `--done`. A pending skill run is tied
-  to its session and turn, attributed to the session's repository,
-  deduplicated, and expires when a new turn starts, so a later turn cannot
-  credit an interrupted one. Subagent tool hooks can carry another session
-  ID, Copilot sends no `agentStop` for a failed turn, and Claude Code can
-  send no hook when a turn is interrupted with Esc (`agent-awake.py`,
-  `docs/agent-awake.md`).
+  scope, interval), read by `dotfiles-due`: `repo-audit`, `doc-sync` and
+  `agents-md-repair`, all per repository.
+- Skill recording (phase 2): `dotfiles-due --done <skill>` records a run of a
+  listed skill, for the current repository when it runs per repository, and
+  refuses unlisted skills. Each listed skill ends a full run with a "Record
+  the run" step that calls `~/.dotfiles/scripts/dotfiles-due.py --done` when
+  the script exists, so the skill still works elsewhere. This works in every
+  agent and records completion rather than a load; a run the agent forgets
+  just shows as due early.
 - Roadmap routines: `dotfiles-due` reads due routines through a shared
   structured query, not by parsing `roadmaps` output. The default view
   covers the current repository's roadmap; the all view covers the paths in
@@ -140,15 +118,16 @@ JSON flag gives agents the same answer.
   it suggests nothing, and `--move` works without a match. A destination
   added with `--add` counts as having records.
 - Phases: phase 1 covers commands (items, recording, views, JSON, add,
-  forget and move); phase 2 adds repo-authored skills, the shared hook code
-  and the skill hooks, and carries the remaining proposed decisions and open
-  questions.
-- Later, not in this item: third-party and machine-specific skills, such as
-  the work Mac's `workstation-security` (machine) and `repo-baseline-audit`,
-  `appsec-advisory`, `repo-pii-audit` and `dependency-upgrade` (per
-  repository). Their cadence would live in a machine-local file under
-  `~/.config/dotfiles/`, since they are not installed on every Mac. None of
-  the shared third-party skills in `skills.txt` is periodic today.
+  forget and move); phase 2 adds repo-authored skills and `--done`.
+- Later, not in this item: recording skills automatically through agent
+  hooks, if the skills' own step proves unreliable (see the 2026-12-15
+  decision for what that needs); and third-party and machine-specific
+  skills, such as the work Mac's `workstation-security` (machine) and
+  `repo-baseline-audit`, `appsec-advisory`, `repo-pii-audit` and
+  `dependency-upgrade` (per repository). Their cadence would live in a
+  machine-local file under `~/.config/dotfiles/`, since they are not
+  installed on every Mac. None of the shared third-party skills in
+  `skills.txt` is periodic today.
 - Maintenance cost review: once phase 1 ships, its steps check for new
   commands or skills that should have a cadence, items that are always
   overdue (lengthen the interval or drop the cadence) and items run far more
@@ -193,23 +172,25 @@ JSON flag gives agents the same answer.
 - 2026-12-14: `dotfiles-due` installs its own hooks through
   `sync-agent-skills.sh`, not through `agent-awake`, and the hook-merging
   code moves from `agent-awake.py` into a shared `scripts/lib/` helper used
-  by both. (agreed)
+  by both. (agreed) Superseded 2026-12-15.
 - 2026-12-13: Skills record automatically through agent hooks rather than by
   asking each skill to call a dotfiles command, since repo-authored skills
   must not depend on this repository. Copilot's `postToolUse` hook receives
-  the `skill` tool's arguments and `cwd`; Claude Code's `PostToolUse` with the
-  `Skill` matcher is the equivalent. Verify both payloads in the installed
-  versions before building on them. (agreed 2026-12-14)
+  the `skill` tool's arguments and `cwd`; Claude Code's `PostToolUse` with
+  the `Skill` matcher is the equivalent. Verify both payloads in the
+  installed versions before building on them. (agreed 2026-12-14) Superseded
+  2026-12-15.
 - 2026-12-13: A manual `--done <name>` marks a run the hooks cannot see. It
   is built first in phase 2, before the hooks, and works in every agent.
-  (agreed 2026-12-14)
+  (agreed 2026-12-14) Superseded 2026-12-15.
 - 2026-12-14: Codex uses `--done` only, since matching reads of `SKILL.md`
   or parsing its session logs depends on Codex internals. The agent
   ecosystem review checks whether Codex gains a skill tool event. (agreed)
+  Superseded 2026-12-15.
 - 2026-12-14: A skill run counts when the skill was loaded in a turn that
   ended normally (Copilot `agentStop`, Claude Code `Stop`); an interrupted
   or failed turn does not count and cannot be credited by a later turn.
-  (agreed)
+  (agreed) Superseded 2026-12-15.
 
 - 2026-12-14: `--agenda` works on any Mac: the `roadmaps` overview is
   skipped without `~/.config/dotfiles/roadmap-paths`, and Minne without
@@ -231,6 +212,18 @@ JSON flag gives agents the same answer.
 
 - 2026-12-14: `audit-repo` still counts for Bun and Yarn projects, whose
   security audit it cannot run; otherwise they would always be due. (agreed)
+
+- 2026-12-15: Skills record their runs themselves with `dotfiles-due --done`
+  in a final step, instead of agent hooks. With three skills run every 30 to
+  90 days, hooks would need a shared hook helper with `agent-awake`, hook
+  files for Copilot and Claude Code, per-turn tracking, special cases for
+  subagents and slash-started skills, and live checks of the undocumented
+  `skill` and `Skill` tool arguments, for a weaker signal (loaded, not
+  finished). Repo-authored skills may use this repository's commands
+  (`AGENTS.md`), so the step replaces the earlier rule that skills never
+  refer to it; it is guarded so the skills work without it. Codex needs no
+  special case. Supersedes the 2026-12-13 hook decision and the 2026-12-14
+  completion-signal decision. (agreed)
 
 ## Open questions
 
@@ -268,20 +261,12 @@ None.
   contain no Minne content.
 - [x] The all view lists the Mac and every recorded repository; JSON output
   matches it.
-- [ ] Using a skill listed in `cadence.txt` in Copilot and Claude Code is
-  detected for the session's repository without the skill referring to this
-  repository, and only a run that meets the agreed completion signal (or
-  `--done`) resets its due date; unlisted skills record nothing.
-- [ ] `sync-agent-skills.sh` installs the `dotfiles-due` hooks without sudo
-  and without touching other hooks; `audit.sh` reports missing ones.
-- [ ] `agent-awake` and `dotfiles-due` share one hook-merging helper in
-  `scripts/lib/`, and `agent-awake`'s existing tests pass unchanged; a
-  stale matcher is detected, other hooks are preserved and
-  `sync-agent-skills.sh --dry-run` leaves hook files untouched.
-- [ ] A skill loaded in a turn that was interrupted or failed is not
-  credited by a later turn.
-- [ ] If the skill hooks rely on undocumented payload fields, the tool
-  updates review's live checks get a read-only row for them.
+- [x] `dotfiles-due --done <skill>` records a skill listed in `cadence.txt`
+  for the current repository, refuses an unlisted skill or a repo-scoped
+  skill outside a repository, and the skill then shows its next due date.
+- [ ] Each listed skill ends a full run by recording it with `--done` when
+  `~/.dotfiles/scripts/dotfiles-due.py` exists, and skips it for a narrowed
+  or blocked run.
 - [x] Due roadmap routines appear through a shared structured query, the
   same in the default view, the all view and JSON, including a routine
   never done.
@@ -290,16 +275,21 @@ None.
 
 ## Progress
 
-- 2026-12-14: Phase 1 built in the `run-cadence` worktree, not yet
-  committed: cadence in the registry (`scripts/lib/command_help.py`), the
+- 2026-12-14: Phase 1 built and committed (c567a09): cadence in the registry (`scripts/lib/command_help.py`), the
   locked run log and recorder (`scripts/lib/run_cadence.py`), the shared
   routine query (`scripts/roadmaps.py`), `dotfiles-due` with `--all`,
   `--json`, `--agenda`, `--add`, `--forget` and `--move`, and recording in
   `clean-caches`, `clean-docker`, `clean-agents`, `wipe-clean`,
   `prune-branches`, `audit-repo` and `dotfiles-update`. Docs:
   `docs/dotfiles-due.md`, with pointers from the README, `docs/cleanup.md`,
-  `docs/audit-repo.md` and `docs/prune-branches.md`. Phase 2 (skills, hooks,
-  `--done`) has not started.
+  `docs/audit-repo.md` and `docs/prune-branches.md`.
+- 2026-12-15: Phase 2 built and committed: `agents/skills/cadence.txt`,
+  skill items in `dotfiles-due` and `--done`, and a "Record the run" step in
+  `doc-sync`, `repo-audit` and `agents-md-repair`. The hooks were dropped
+  (see Decisions). `skill-evals` gives each run its own state folder, and
+  `doc-sync` eval cases 6 and 7 check that a full run records itself and a
+  narrowed one does not; they run against the installed skill, so they are
+  run from `~/.dotfiles` once the branch is merged.
 
 ## Surprises
 
@@ -324,7 +314,10 @@ None.
 
 ## Evidence
 
-- Full suite: 1055 tests passed, none skipped (`python3 scripts/run-tests.py`).
+- Full suite: 1057 tests passed, none skipped (`python3 scripts/run-tests.py`).
+- Skill cadence tests: `--done` and `skill_cadence` in `test_dotfiles_due.py`
+  (unlisted, unscoped, path-like and symlinked names, intervals outside
+  1–3650 days), and the per-run state folder in `test_skill_evals.py`.
 - Recording tests: `test_dotfiles_due.py`, and one each in
   `test_clean_caches.py`, `test_clean_docker.py`, `test_clean_agents.py`
   (packages and chats), `test_clean_tools.py` (`wipe-clean`),

@@ -48,13 +48,13 @@ def run_date(stamp: str) -> Optional[datetime.date]:
 
 def item_rows(scope: str, repo: Optional[str], latest: Dict, today: datetime.date) -> List[dict]:
     rows = []
-    for name, (command, item) in command_help.cadence_items().items():
+    for name, (command, item) in run_cadence.items().items():
         if item.scope != scope:
             continue
         last = run_date(latest.get((name, repo), ""))
         next_due = last + datetime.timedelta(days=item.days) if last else None
         rows.append({
-            "item": name, "command": command.name, "target": item.target or None, "run": item.run,
+            "item": name, "command": command, "target": item.target or None, "run": item.run,
             "every_days": item.days, "applies": not item.requires or bool(shutil.which(item.requires)),
             "requires": item.requires or None,
             "last_run": last.isoformat() if last else None,
@@ -196,7 +196,27 @@ def recorded_path(path: str, recorded) -> str:
     return run_cadence.repository(path) or absolute
 
 
+def done(name: str) -> int:
+    known = run_cadence.items().get(f"{run_cadence.SKILL} {name}")
+    if known is None:
+        print(f"Error: {name} is not a skill with a cadence in agents/skills/cadence.txt.", file=sys.stderr)
+        return 1
+    repo = None
+    if known[1].scope == "repo":
+        repo = current_repository()
+        if repo is None:
+            print(f"Error: {name} runs per repository; run --done inside the repository.", file=sys.stderr)
+            return 1
+    if not run_cadence.record(f"{run_cadence.SKILL} {name}", "completed", repo=repo):
+        return 1
+    where = f" for {home_short(repo)}" if repo else ""
+    print(f"  {output.mark('ok')} Marked {name} as run today{where}.")
+    return 0
+
+
 def manage(args: argparse.Namespace) -> int:
+    if args.done:
+        return done(args.done)
     entries, _ = run_cadence.load()
     recorded = run_cadence.repositories(entries)
     try:
@@ -251,17 +271,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     modes.add_argument("--forget", metavar="PATH", help="stop tracking a repository and remove its records")
     modes.add_argument("--move", nargs=2, metavar=("OLD", "NEW"),
                        help="move a repository's records to its new path")
+    modes.add_argument("--done", metavar="SKILL",
+                       help="mark a skill from cadence.txt as run, for the current repository\n"
+                            "when it runs per repository")
     parser.add_argument("--json", action="store_true", help="print the same report as JSON")
     parser.add_argument("--agenda", action="store_true",
                         help="after the due items, print the roadmaps overview and Minne's agenda,\n"
                              "each only where this Mac has it set up")
     parser.add_argument("--today", metavar="YYYY-MM-DD", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    changing = args.add or args.forget or args.move
+    changing = args.add or args.forget or args.move or args.done
     if args.json and args.agenda:
         parser.error("--agenda is terminal-only and cannot be combined with --json")
     if changing and (args.json or args.agenda):
-        parser.error("--add, --forget and --move cannot be combined with --json or --agenda")
+        parser.error("--add, --forget, --move and --done cannot be combined with --json or --agenda")
     if changing:
         return manage(args)
     try:

@@ -1,0 +1,8 @@
+# Repo-authored skills with a cadence, shown by dotfiles-due.
+# Format: skill-name|scope|days — scope is repo (per repository) or machine.
+# Each listed skill ends by running dotfiles-due --done skill-name, which
+# records the run; mark a run by hand the same way.
+
+agents-md-repair|repo|90
+doc-sync|repo|30
+repo-audit|repo|90

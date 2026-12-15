@@ -123,3 +123,16 @@ repository is defect-free.
 Finish when the requested scope has been investigated and reported claims are
 supported, or explain the specific blocker. Return the report in the response;
 write a report file or implement fixes only when requested.
+
+## Record the run
+
+If `$HOME/.dotfiles/scripts/dotfiles-due.py` exists and this run covered the
+whole repository, run this from inside the repository so the run counts
+towards when the skill is next due:
+
+```bash
+python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done repo-audit
+```
+
+Skip it for a narrowed or blocked run. A failure here does not change the
+result; mention it in the report.

@@ -202,10 +202,13 @@ def attempt(skill: str, case: dict, arm: str, run: Path, workspace: Path, model:
         command += ["--excluded-tools", "skill"]
     if model:
         command += ["--model", model]
+    # Commands the agent runs, such as a skill's dotfiles-due --done step, record into the
+    # run folder instead of this Mac's run log.
+    env = dict(os.environ, DOTFILES_STATE_HOME=str(outputs / "state"))
     start = time.monotonic()
     try:
         with open(outputs / "answer.md", "w") as answer, open(outputs / "stderr.txt", "w") as err:
-            status = subprocess.run(command, cwd=workdir, stdout=answer, stderr=err,
+            status = subprocess.run(command, cwd=workdir, stdout=answer, stderr=err, env=env,
                                     timeout=timeout).returncode
     except subprocess.TimeoutExpired:
         status = None
@@ -233,8 +236,9 @@ def attempt(skill: str, case: dict, arm: str, run: Path, workspace: Path, model:
 
 GRADER_PROMPT = """You are grading one run of an AI agent against fixed assertions.
 This folder holds the run: outputs/answer.md is its final answer, outputs/transcript.md
-its full session including every command it ran, and workspace/ the files it worked in,
-as it left them. assertions.json lists the assertions and prompt.txt the task it got.
+its full session including every command it ran, outputs/state/ any run log its
+commands wrote, and workspace/ the files it worked in, as it left them.
+assertions.json lists the assertions and prompt.txt the task it got.
 
 Grade every assertion, in order, from evidence in these files. The burden of proof is
 on the assertion: pass it only when the transcript or files clearly show it is true and

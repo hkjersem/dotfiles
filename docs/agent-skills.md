@@ -17,6 +17,15 @@ source/repository|enabled-skill
 # disabled: source/repository|disabled-skill
 ```
 
+## Cadence
+
+`agents/skills/cadence.txt` gives repo-authored skills that should run
+regularly an interval, as `skill-name|repo or machine|days`; `dotfiles-due`
+lists them when due. A listed skill ends a full run with a "Record the run"
+step that calls `dotfiles-due.py --done <skill>` when the script exists, so
+the skill still works without this repository. See
+[dotfiles-due](dotfiles-due.md).
+
 ## What belongs in a skill
 
 Agents decide for themselves whether to load a skill, and sometimes don't. In
@@ -57,7 +66,11 @@ agent asks. A case's
 repository there; `workdir` names the subfolder to start in. Without `setup`,
 the case's `files` are copied in. One run leaves the skill available rather
 than forcing it, so it also shows whether the skill triggers; the baseline adds
-`--excluded-tools skill`. Use `--runs 3` to see variance and `--model` to check
+`--excluded-tools skill`. Runs load the installed skill, linked from
+`~/.dotfiles`, so evaluate a change to a skill once it is in that checkout. Each
+run's `DOTFILES_STATE_HOME` is its own `outputs/state/`, so a skill that records
+its run with `dotfiles-due --done` writes there, where the grader can check it,
+and never to the real run log. Use `--runs 3` to see variance and `--model` to check
 another model. The command flags failed runs, a skill run that loaded another
 skill instead of the evaluated one, any skill in the baseline, and changes to
 this repository during the runs. Mark a case `"expect_skill": false` when the

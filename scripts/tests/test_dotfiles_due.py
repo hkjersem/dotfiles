@@ -196,7 +196,9 @@ class ReportTests(RunCadenceTestCase):
         report = self.due_json(cwd=repo / ".")
         [entry] = report["repositories"]
         self.assertEqual((entry["path"], entry["tracked"]), (str(repo), False))
-        self.assertEqual({row["item"] for row in entry["items"]}, {"wipe-clean", "prune-branches", "audit-repo"})
+        self.assertEqual({row["item"] for row in entry["items"]},
+                         {"wipe-clean", "prune-branches", "audit-repo", "skill agents-md-repair",
+                          "skill doc-sync", "skill repo-audit"})
         self.assertIn("Not tracked yet", self.due(cwd=repo).stdout)
         self.assertEqual(self.entries(), [])
 
@@ -205,7 +207,8 @@ class ReportTests(RunCadenceTestCase):
         self.assertTrue(self.due_json("--all")["repositories"][0]["tracked"])
         run_cadence.record("audit-repo", "completed", repo=str(repo))
         items = {row["item"] for row in self.due_json(cwd=repo)["repositories"][0]["items"]}
-        self.assertEqual(items, {"wipe-clean", "prune-branches"})
+        self.assertEqual(items, {"wipe-clean", "prune-branches", "skill agents-md-repair", "skill doc-sync",
+                                 "skill repo-audit"})
 
         forgotten = self.due("--forget", str(repo))
         self.assertEqual(forgotten.returncode, 0, forgotten.stderr)
@@ -303,6 +306,50 @@ class ReportTests(RunCadenceTestCase):
         text = self.due(cwd=repo).stdout
         self.assertIn("never done", text)
         self.assertIn("due since 2026-12-08", text)
+
+    def test_done_marks_a_listed_skill_for_the_current_repository_only(self):
+        repo = self.make_repo("work/app")
+        outside = self.due("--done", "doc-sync")
+        self.assertEqual(outside.returncode, 1)
+        self.assertIn("run --done inside the repository", outside.stderr)
+        unlisted = self.due("--done", "tidy-diff", cwd=repo)
+        self.assertEqual(unlisted.returncode, 1)
+        self.assertEqual(self.entries(), [])
+
+        result = self.due("--done", "doc-sync", cwd=repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([(entry["item"], entry["repo"]) for entry in self.entries()],
+                         [("skill doc-sync", str(repo))])
+        items = {item["item"]: item for item in self.due_json("--all")["repositories"][0]["items"]}
+        self.assertFalse(items["skill doc-sync"]["due"])
+        self.assertTrue(items["skill repo-audit"]["due"])
+
+    def test_skill_cadence_accepts_only_listed_repo_authored_skills(self):
+        skills = self.root / "skills"
+        (skills / "audit").mkdir(parents=True)
+        (skills / "audit/SKILL.md").write_text("---\nname: audit\n---\n")
+        cadence = skills / "cadence.txt"
+        cadence.write_text("# comment\n\naudit|repo|30\n")
+        self.assertEqual({name: (item.scope, item.days)
+                          for name, item in run_cadence.skill_cadence(cadence).items()},
+                         {"audit": ("repo", 30)})
+        (self.root / "outside").mkdir()
+        (self.root / "outside/SKILL.md").write_text("---\nname: outside\n---\n")
+        (skills / "linked").symlink_to(self.root / "outside")
+        for line in ("missing|repo|30", "audit|weekly|30", "audit|repo|0", "audit|repo|3651", "audit|repo",
+                     "audit|repo|30\naudit|machine|7", f"{skills / 'audit'}|repo|30", "../outside|repo|30",
+                     "linked|repo|30"):
+            with self.subTest(line=line):
+                cadence.write_text(line + "\n")
+                with self.assertRaises(ValueError):
+                    run_cadence.skill_cadence(cadence)
+
+        with mock.patch.object(run_cadence, "SKILL_CADENCE", cadence), \
+                mock.patch.object(run_cadence, "warn") as warn:
+            found = run_cadence.items()
+        warn.assert_called_once()
+        self.assertIn("dotfiles-update", found)
+        self.assertFalse([name for name in found if name.startswith("skill ")])
 
     def test_agenda_is_terminal_only_and_skips_parts_this_mac_lacks(self):
         refused = self.due("--agenda", "--json")

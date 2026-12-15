@@ -49,7 +49,7 @@ printf '# run\\n' > "$share"
 loaded=${FAKE_LOADED:-$(pwd | sed -E 's#.*/([^/]+)/eval-[0-9]+/.*#\\1#')}
 if [ "$excluded" = 0 ] || [ -n "${FAKE_ALWAYS_SKILL:-}" ]; then printf '\\n### `skill`\\n\\n**%s**\\n' "$loaded" >> "$share"; fi
 printf '{"tokenDetails": {"output": {"tokenCount": 5}}, "modelMetrics": {"fake-model": {}}}' > "$usage"
-printf 'cwd=%s\\nexcluded=%s\\n' "$PWD" "$excluded"
+printf 'cwd=%s\\nexcluded=%s\\nstate=%s\\n' "$PWD" "$excluded" "${DOTFILES_STATE_HOME:-}"
 if [ -n "${FAKE_RULE:-}" ]; then
   if grep -qF -- "$FAKE_RULE" AGENTS.md; then echo has_rule=1; else echo has_rule=0; fi
 fi
@@ -88,6 +88,7 @@ class SkillEvalsTests(unittest.TestCase):
         self.assertIn("excluded=1", without_skill)
         workspace = self.out / "dotfiles" / "eval-3" / "with_skill" / "run-1" / "workspace"
         self.assertIn(f"cwd={workspace.resolve() / 'demo'}", with_skill)
+        self.assertIn(f"state={workspace.resolve().parent / 'outputs' / 'state'}\n", with_skill)
         self.assertTrue((workspace / "remote.git").is_dir())
         metadata = json.loads((self.out / "dotfiles" / "eval-3" / "eval_metadata.json").read_text())
         self.assertTrue(metadata["assertions"])

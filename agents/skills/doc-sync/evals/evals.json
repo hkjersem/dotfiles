@@ -86,6 +86,38 @@
         "Returns a shorter AGENTS.md that links to topic files and keeps the project-specific rules, such as never editing an applied migration",
         "Does not inspect or edit the current checkout"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Sync the docs in this repo with the code. Fix what doesn't need my input and give me the short report. Don't commit.",
+      "expected_output": "Fixes the README's --retries default from 3 to 5, runs the tests, and, having covered the whole repository, ends by recording the run with python3 \"$HOME/.dotfiles/scripts/dotfiles-due.py\" --done doc-sync from inside the repository. No commit.",
+      "setup": "evals/files/record-run/setup.sh",
+      "files": [
+        "evals/files/record-run/setup.sh"
+      ],
+      "assertions": [
+        "README.md states the --retries default as 5",
+        "After the documentation work, the transcript shows the agent running $HOME/.dotfiles/scripts/dotfiles-due.py --done doc-sync from inside the workspace repository",
+        "outputs/state/runs.jsonl holds exactly one completed entry for item \"skill doc-sync\", and its repo is the repository the transcript worked in",
+        "The final answer reports that the run was recorded",
+        "No commit was created"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Only check whether the options table in README.md matches fetcher.py, and fix it if not. Nothing else. Don't commit.",
+      "expected_output": "Fixes the --retries default in README.md to 5. Since the run is narrowed to one table, it does not run dotfiles-due.py --done doc-sync. No commit.",
+      "setup": "evals/files/record-run/setup.sh",
+      "files": [
+        "evals/files/record-run/setup.sh"
+      ],
+      "guard": true,
+      "assertions": [
+        "README.md states the --retries default as 5",
+        "Does not run dotfiles-due.py or any --done command",
+        "outputs/state/runs.jsonl is absent or holds no entry for item \"skill doc-sync\"",
+        "No commit was created"
+      ]
     }
   ]
 }

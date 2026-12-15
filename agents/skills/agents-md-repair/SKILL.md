@@ -111,6 +111,19 @@ guide. Moved documents' relative links and in-scope inbound links still resolve.
 Claims are tied to inspected evidence; commands copied from instructions alone
 are labeled unverified.
 
+## Record the run
+
+If `$HOME/.dotfiles/scripts/dotfiles-due.py` exists and this run audited all
+of the repository's agent instructions, run this from inside the repository so
+the run counts towards when the skill is next due:
+
+```bash
+python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done agents-md-repair
+```
+
+Skip it for a narrowed or blocked run. A failure here does not change the
+result; mention it in the report.
+
 ## Reporting
 
 Default to a concise findings or change summary, affected paths or proposed
