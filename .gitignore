@@ -5,3 +5,7 @@
 *.zwc
 # Python bytecode from running the tests
 __pycache__/
+
+# Scratch folders tests create in the checkout while they run
+/.pnpm-wrapper-tests-*/
+/.test-agent-*/
