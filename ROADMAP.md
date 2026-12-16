@@ -34,10 +34,12 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 ## Now
 
 - [Review older agent conversations](roadmap/agent-conversation-cleanup.md) · active · investigation · Review and confirmed cleanup implemented (Copilot delete with Trash copy, Codex archive, Claude native setting); real runs done, awaiting the owner's acceptance. Claude app stores are not yet inventoried. · **blocked:** Claude desktop and account histories need a safe metadata-only source.
+- [Separate personal and work agent context](roadmap/agent-context-isolation.md) · active · Scope work skills by machine profile and switch Copilot context on work machines using managed Git and folder boundaries.
 
 ## Next
 
-_Nothing committed._
+- [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore. · after: agent-context-isolation
+- [Repository status across folders](roadmap/repos-status.md) · planned · A read-only repos-status reporting local-only and out-of-step work across all local repositories, then retiring and restoring chosen repositories from it.
 
 ## Routines
 
@@ -51,7 +53,9 @@ _Nothing committed._
 - [agent-resume for Codex and Claude Code](roadmap/agent-resume.md) · idea · One agent-resume command that resumes stopped Codex and Claude Code sessions, replacing codex-resume.
 - [clean-privacy](roadmap/clean-privacy.md) · idea · Replace the legacy clearlogs alias with a previewed, confirmed cleanup of download history, CLI histories, Quick Look cache and the clipboard.
 - [Explore clean_mac storage inspection](roadmap/clean-mac.md) · idea · investigation · Design a simplified terminal disk-space explorer and review usual Mac storage hotspots before offering cleanup.
+- [Move to a new Mac](roadmap/machine-migration.md) · idea · Encrypted migration bundle of settings and chosen home items, with a left-behind report. · after: machine-settings-backup, repos-status
 - [Shell history sync between Macs](roadmap/shell-history-sync.md) · idea · investigation · Merge zsh history between my Macs on demand over the local network, with no cloud service.
+- [Stack skill packs](roadmap/stack-skill-packs.md) · idea · Offer stack-specific skills (Vue, Nuxt, React, iOS) only in sessions launched in a matching repository, across Copilot, Codex and Claude Code. · after: agent-context-isolation
 - [Verify the Node 26 LTS switch](roadmap/node-26-lts-switch.md) · planned · investigation · Check that the first dotfiles-update after Node 26 becomes LTS installs it cleanly with corepack, globals and package managers working. · when: Node 26 becomes LTS (planned 2026-10-28) and dotfiles-update has run
 <!-- roadmap:end -->
 
@@ -65,12 +69,12 @@ _Nothing committed._
 - **codex-resume queue start**: the experimental `thread/queue/start` or `codex queue` could send right away instead of waiting for the app. `--reset` also ignores `rateLimitsByLimitId`. When: next codex-resume change.
 - **COPILOT_HOME warning**: setting it stops Copilot from reading `~/.agents/skills`, so the audit could warn when it is set. When: next time `audit-skills.sh` changes.
 - **Manage agent hooks, MCP and plugins**: Claude, Codex and Copilot all support user-level hooks and MCP. Keep files that hold secrets out of Git. When: a hook or MCP server is wanted on every machine.
+- **Skill trigger evals**: check that each authored skill's description makes agents load it for the right prompts and not for near-misses; `skill-evals.py` only warns when the with-skill arm skips the skill. When: a skill fails to load in real use, or its description changes.
 
 ## Not doing
 
 <!-- Rejected directions and why, so they are not proposed again. -->
 
 - **dotbot-brew / dotbot-git plugins**: these would make `./install` slow, need network access and rely on small, barely maintained plugins. Setup and update already run `brew bundle` and `install-zsh-plugins.sh`, and keeping links separate from installs is deliberate.
-- **Skill trigger evals**: check that each authored skill's description makes agents load it for the right prompts and not for near-misses; `skill-evals.py` only warns when the with-skill arm skips the skill. When: a skill fails to load in real use, or its description changes.
 - **Shell start-up rewrite (lazy loading, zimfw)**: an interactive shell starts in about 0.1 s with the compinit and zcompile shortcuts in place, so there is little to gain.
 - **direnv (per-directory environment)**: the machine profile covers each Mac and Git identity already switches by directory, so per-project variables add a tool without a current need.
