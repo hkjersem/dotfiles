@@ -15,7 +15,50 @@ digits, dots, underscores, or hyphens; duplicate names are rejected.
 ```text
 source/repository|enabled-skill
 # disabled: source/repository|disabled-skill
+source/repository|work-skill(work)
+source/repository|personal-skill(personal)
 ```
+
+### Work and personal skills
+
+A `(work)` or `(personal)` suffix places the skill by the
+[machine profile](../README.md#machine-profile) instead of in the global
+`~/.agents/skills`, which every agent reads:
+
+| Entry | Work profile | Personal profile |
+|---|---|---|
+| no suffix | global | global |
+| `(work)` | work collection | not installed |
+| `(personal)` | personal collection | global |
+
+The collections are project-local `npx skills` installs in
+`~/.local/share/dotfiles/work-skills` and `personal-skills`, each with its own
+`skills-lock.json`; `dotfiles-update` updates them with
+`sync-agent-skills.sh --update`. Skills in the personal collection are linked
+into `~/.claude/skills` and `~/.codex/skills`. Until the clean Copilot home
+exists, the work collection is registered in `~/.copilot` with
+`copilot skill add`, so Copilot still sees work skills in every folder while
+Claude and Codex do not; see
+[agent context isolation](../roadmap/agent-context-isolation.md).
+
+When the profile or a suffix changes, the sync installs the skill in its new
+place, verifies it, and only then removes the old copy. It moves or removes a
+copy only when its lock entry has the manifest's source; a copy from another
+source is a conflict that blocks every change for that skill. Skills in a
+collection that the manifest does not declare are kept and reported. An empty
+collection is removed together with its Copilot registration. Without a
+profile, scoped entries are skipped and left as they are.
+
+Removing a global copy with `npx skills` also deletes entries with the same
+name in agent skill folders, real folders included. The sync therefore
+treats such an entry in `~/.claude`, `~/.codex`, `~/.copilot`, `~/.gemini`
+or `~/.config/agents` as a conflict, unless it is the global copy or a link
+into the personal collection; skill folders of other agents are not checked.
+Collection commands run with `SKILLS_NO_CONFIG=1`, so a default scope set
+with `skills config` cannot redirect them to the global store. Personal links
+are made only for enabled `(personal)` entries whose collection copy has the
+manifest's source, and never into an agent folder that resolves to
+`~/.agents/skills`. `--update` cannot be combined with `--dry-run`.
 
 ## Cadence
 

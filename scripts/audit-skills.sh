@@ -168,6 +168,14 @@ if [ -f "$SKILLS_IGNORE_FILE" ]; then
     done < "$SKILLS_IGNORE_FILE"
 fi
 
+# Work and personal skills are placed by the machine profile, read from its
+# file rather than trusting an exported DOTFILES_PROFILE.
+SKILLS_PROFILE=""
+# shellcheck source=scripts/machine-profile.sh
+if source "$DOTFILES/scripts/machine-profile.sh" && load_machine_profile 2>/dev/null; then
+    SKILLS_PROFILE="$DOTFILES_PROFILE"
+fi
+
 is_skills_ignored() {
     local name="$1"
     [[ ${#SKILLS_IGNORE[@]} -gt 0 ]] || return 1
@@ -284,91 +292,130 @@ if [ "$HAS_MANIFEST_SKILLS" -eq 1 ]; then
     section_start "Skills — Manifest"
 
     MANIFEST_SOURCE_CHECK=1
-    if [ ! -f "$LOCK_FILE" ]; then
-        MANIFEST_SOURCE_CHECK=0
-        warn "installed skill sources could not be verified (lockfile missing)"
-    elif ! command -v jq >/dev/null 2>&1; then
+    if ! command -v jq >/dev/null 2>&1; then
         MANIFEST_SOURCE_CHECK=0
         warn "installed skill sources could not be verified (jq not installed)"
-    elif ! skills_valid_lockfile "$LOCK_FILE" 2>/dev/null; then
-        MANIFEST_SOURCE_CHECK=0
-        warn "installed skill sources could not be verified (invalid lockfile)"
+    else
+        for location in "${SKILLS_LOCATIONS[@]}"; do
+            location_lock=$(skills_location_lock "$location")
+            if [ "$location" = global ] && [ ! -f "$location_lock" ]; then
+                MANIFEST_SOURCE_CHECK=0
+                warn "installed skill sources could not be verified (lockfile missing)"
+            elif [ -f "$location_lock" ] && ! skills_valid_lockfile "$location_lock" 2>/dev/null; then
+                MANIFEST_SOURCE_CHECK=0
+                warn "installed skill sources could not be verified (invalid lockfile $location_lock)"
+            fi
+        done
     fi
+    scoped_skipped=0
 
     while IFS= read -r line || [ -n "$line" ]; do
-        line=$(skills_trim "$line")
-        [ -z "$line" ] && continue
+        skills_parse_entry "$line" || continue
+        expected_source="$SKILLS_ENTRY_SOURCE"
+        skill_name="$SKILLS_ENTRY_NAME"
 
-        disabled=0
-        if [[ "$line" == "# disabled:"* ]]; then
-            disabled=1
-            entry=$(skills_trim "${line#\# disabled:}")
-        elif [[ "$line" == \#* ]]; then
+        if [ "$SKILLS_ENTRY_SCOPE" != shared ] && [ -z "$SKILLS_PROFILE" ]; then
+            scoped_skipped=$((scoped_skipped + 1))
             continue
+        fi
+        if [ "$SKILLS_ENTRY_DISABLED" -eq 1 ]; then
+            wanted=none
         else
-            entry="$line"
-        fi
-
-        if [[ "$entry" != *"|"* ]]; then
-            fail "invalid manifest entry: $line"
-            continue
-        fi
-
-        expected_source=$(skills_trim "${entry%%|*}")
-        skill_name=$(skills_trim "${entry#*|}")
-        if ! skills_valid_source "$expected_source" || ! skills_valid_name "$skill_name"; then
-            fail "invalid manifest entry: $line"
-            continue
-        fi
-
-        canonical="$SKILLS_DIR/$skill_name"
-        if [ "$disabled" -eq 1 ]; then
-            if [ ! -e "$canonical" ] && [ ! -L "$canonical" ]; then
-                continue
-            fi
-
-            if [ "$MANIFEST_SOURCE_CHECK" -eq 0 ]; then
-                warn "$skill_name (disabled but installed; source could not be verified)"
-                continue
-            fi
-
-            installed_source=$(jq -r --arg skill "$skill_name" \
-                '.skills[$skill].source // empty' "$LOCK_FILE" 2>/dev/null)
-            if [ "$installed_source" = "$expected_source" ]; then
-                warn "$skill_name (disabled but installed — run: bash scripts/sync-agent-skills.sh)"
-            elif [ -n "$installed_source" ]; then
-                fail "$skill_name (disabled entry expects $expected_source, but installed from $installed_source)"
-            else
-                fail "$skill_name (disabled entry expects $expected_source, but installed source is unknown)"
-            fi
-            continue
-        fi
-
-        if [ ! -e "$canonical" ] && [ ! -L "$canonical" ]; then
-            warn "$skill_name (missing — run: bash scripts/sync-agent-skills.sh)"
-            continue
+            wanted=$(skills_placement "$SKILLS_ENTRY_SCOPE" "$SKILLS_PROFILE")
         fi
 
         if [ "$MANIFEST_SOURCE_CHECK" -eq 0 ]; then
+            if [ "$wanted" != none ] && ! skills_location_has "$wanted" "$skill_name"; then
+                warn "$skill_name (missing$(skills_location_suffix "$wanted") — run: bash scripts/sync-agent-skills.sh)"
+            elif [ "$wanted" = none ] && skills_location_has global "$skill_name"; then
+                warn "$skill_name (installed but not wanted here; source could not be verified)"
+            fi
             continue
         fi
 
-        installed_source=$(jq -r --arg skill "$skill_name" \
-            '.skills[$skill].source // empty' "$LOCK_FILE" 2>/dev/null)
-
-        if [ "$installed_source" = "$expected_source" ]; then
+        skills_plan_entry "$skill_name" "$expected_source" "$wanted"
+        if [ -n "$SKILLS_PLAN_CONFLICT" ]; then
+            fail "$SKILLS_PLAN_CONFLICT"
             continue
         fi
-
-        if [ -n "$installed_source" ]; then
-            fail "$skill_name (source conflict: installed from $installed_source, expected $expected_source)"
-        else
-            fail "$skill_name (installed from an unknown source, expected $expected_source)"
+        if [ "$wanted" != none ] && [ "$SKILLS_PLAN_HAVE" -eq 0 ]; then
+            warn "$skill_name (missing$(skills_location_suffix "$wanted") — run: bash scripts/sync-agent-skills.sh)"
+        elif [ "$wanted" != none ] && [ ! -f "$(skills_location_dir "$wanted")/$skill_name/SKILL.md" ]; then
+            fail "$skill_name (no readable SKILL.md$(skills_location_suffix "$wanted"))"
         fi
+        for ((stale_i = 0; stale_i < ${#SKILLS_PLAN_STALE[@]}; stale_i++)); do
+            stale="${SKILLS_PLAN_STALE[$stale_i]}"
+            if [ "$SKILLS_ENTRY_DISABLED" -eq 1 ]; then
+                warn "$skill_name (disabled but installed$(skills_location_suffix "$stale") — run: bash scripts/sync-agent-skills.sh)"
+            elif [ "$SKILLS_ENTRY_SCOPE" = work ] && [ "$stale" != work ]; then
+                warn "$skill_name (work skill exposed$(skills_location_suffix "$stale") — run: bash scripts/sync-agent-skills.sh)"
+            else
+                warn "$skill_name (also installed$(skills_location_suffix "$stale") — run: bash scripts/sync-agent-skills.sh)"
+            fi
+        done
     done < "$SKILLS_MANIFEST"
+
+    if [ "$scoped_skipped" -gt 0 ]; then
+        warn "$scoped_skipped work or personal skill(s) not checked: no machine profile"
+    fi
 
     [[ $SECTION_ISSUES -eq 0 && $SECTION_WARNINGS -eq 0 ]] && ok "all manifest skills installed"
     section_end
+fi
+
+# ── WORK AND PERSONAL COLLECTIONS ──────────────────────────────────────────────
+
+if [ -n "$SKILLS_PROFILE" ] && command -v jq >/dev/null 2>&1; then
+    section_start "Skills — Collections"
+    collections_present=0
+
+    for location in work personal; do
+        [ -d "$(skills_location_root "$location")" ] || continue
+        collections_present=1
+        while IFS= read -r skill_name; do
+            [ -n "$skill_name" ] || continue
+            warn "$skill_name (in the $location collection but not in the manifest; left at $(skills_location_dir "$location")/$skill_name)"
+        done < <(skills_collection_undeclared "$SKILLS_MANIFEST" "$location")
+    done
+
+    work_dir=$(skills_location_dir work)
+    if [ "$SKILLS_PROFILE" = work ] && [ -n "$(ls -A "$work_dir" 2>/dev/null)" ]; then
+        skills_work_registered \
+            || warn "work collection not registered with Copilot — run: bash scripts/sync-agent-skills.sh"
+    elif skills_work_registered; then
+        collections_present=1
+        warn "work collection still registered with Copilot — run: bash scripts/sync-agent-skills.sh"
+    fi
+
+    personal_dir=$(skills_location_dir personal)
+    while IFS= read -r link_dir; do
+        [ -d "$(dirname "$link_dir")" ] || continue
+        if [ -d "$link_dir" ]; then
+            for link in "$link_dir"/*; do
+                [ -L "$link" ] && [[ "$(readlink "$link")" == "$personal_dir/"* ]] || continue
+                collections_present=1
+                skills_personal_link_wanted "$SKILLS_MANIFEST" "$(basename "$link")" "$SKILLS_PROFILE" \
+                    || warn "$link (link into the personal collection no longer wanted — run: bash scripts/sync-agent-skills.sh)"
+            done
+        fi
+        [ "$SKILLS_PROFILE" = work ] && [ -d "$personal_dir" ] || continue
+        if skills_same_path "$link_dir" "$SKILLS_DIR"; then
+            fail "$link_dir resolves to $SKILLS_DIR, so personal skills cannot be linked there"
+            continue
+        fi
+        for skill in "$personal_dir"/*; do
+            skill_name=$(basename "$skill")
+            skills_personal_link_wanted "$SKILLS_MANIFEST" "$skill_name" "$SKILLS_PROFILE" || continue
+            link="$link_dir/$skill_name"
+            [ -L "$link" ] && skills_same_path "$link" "$skill" && continue
+            warn "$skill_name (personal skill not linked into $link_dir — run: bash scripts/sync-agent-skills.sh)"
+        done
+    done < <(skills_personal_link_dirs)
+
+    if [ "$collections_present" -eq 1 ]; then
+        [[ $SECTION_ISSUES -eq 0 && $SECTION_WARNINGS -eq 0 ]] && ok "work and personal collections consistent"
+        section_end
+    fi
 fi
 
 # ── LOCKFILE CONSISTENCY ───────────────────────────────────────────────────────

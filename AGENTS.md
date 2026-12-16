@@ -58,9 +58,9 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/agent-instructions.sh` | Shared target list and link-state detection for the instruction sync and audit |
 | `agents/skills/` | Skills authored in this repository — synced into `~/.agents/skills/` and then linked to installed agent providers |
 | `agents/skills/cadence.txt` | Repo-authored skills with a cadence (`skill-name\|scope\|days`), shown by `dotfiles-due` |
-| `agents/skills/skills.txt` | Third-party global skills installed on every machine; machine-specific skills stay local and unlisted |
+| `agents/skills/skills.txt` | Third-party skills installed on every machine; `(work)` and `(personal)` entries go to profile-dependent collections in `~/.local/share/dotfiles/`. Machine-specific skills stay local and unlisted |
 | `agents/skills/sources.txt` | Optional `~/path` skill directories owned by other repositories, linked like repo-authored skills |
-| `scripts/sync-agent-skills.sh` | Links repo-authored skills, unlinks removed ones and installs missing `skills.txt` entries, never overwriting existing names |
+| `scripts/sync-agent-skills.sh` | Links repo-authored skills, unlinks removed ones and installs, moves or removes `skills.txt` entries by scope and profile, never overwriting existing names; `--update` updates the collections |
 | `scripts/lib/skills-utils.sh` | Shared skills name/manifest validation and conservative link/cleanup helpers |
 | `scripts/ensure-pm-config.sh` | Sets global release-age cooldowns for npm, pnpm and Bun |
 | `scripts/corepack-defaults.sh` | Updates corepack's global pnpm/Yarn defaults within their major, honouring the cooldown, and reports newer majors; called by `update.sh`, reported by `audit.sh` via `scripts/lib/corepack-defaults.sh` |

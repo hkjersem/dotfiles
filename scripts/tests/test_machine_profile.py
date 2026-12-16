@@ -521,6 +521,7 @@ class MachineProfileTests(unittest.TestCase):
         for failure in (
             f"bash {self.dotfiles}/scripts/sync-agent-skills.sh --quiet",
             "npx -y skills update -g",
+            f"bash {self.dotfiles}/scripts/sync-agent-skills.sh --update",
             f"bash {self.dotfiles}/scripts/audit-skills.sh --fix-symlinks --fix-lockfile --quiet",
         ):
             with self.subTest(failure=failure):

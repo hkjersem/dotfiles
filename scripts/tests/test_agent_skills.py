@@ -14,19 +14,30 @@ MOCK_NPX = r'''
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 
 args = sys.argv[1:]
 with open(os.environ["SKILLS_TEST_LOG"], "a") as log:
-    log.write(json.dumps(args) + "\n")
+    log.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
 if os.environ.get("SKILLS_TEST_FAIL"):
     sys.exit("Simulated skills command failure")
 if os.environ.get("SKILLS_TEST_NOOP"):
     sys.exit(0)
 sys.stdin.read()
 home = Path(os.environ["HOME"])
-canonical = home / ".agents/skills"
-lock = home / ".agents/.skill-lock.json"
+# Like the real CLI, a configured default scope applies unless a flag or
+# SKILLS_NO_CONFIG overrides it.
+config = home / ".config/skills/config.yaml"
+global_default = (not os.environ.get("SKILLS_NO_CONFIG") and config.exists()
+                  and "scope: global" in config.read_text())
+if "-g" in args or ("--project" not in args and global_default):
+    root = Path(os.environ["HOME"]) / ".agents"
+    lock = root / ".skill-lock.json"
+else:
+    root = Path.cwd() / ".agents"
+    lock = Path.cwd() / "skills-lock.json"
+canonical = root / "skills"
 state = json.loads(lock.read_text()) if lock.exists() else {"skills": {}}
 if args[2] == "add":
     name = args[args.index("--skill") + 1]
@@ -39,7 +50,42 @@ elif args[2] == "remove":
     (canonical / name / "SKILL.md").unlink()
     (canonical / name).rmdir()
     state["skills"].pop(name, None)
+    # A global removal also deletes same-name entries in agent folders, real
+    # folders included, unless the folder is the global store itself.
+    if root == home / ".agents":
+        for agent in (".claude/skills", ".codex/skills", ".copilot/skills"):
+            folder = home / agent
+            entry = folder / name
+            if not os.path.lexists(entry) or folder.resolve() == canonical.resolve():
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+elif args[2] == "update":
+    sys.exit(0)
 lock.write_text(json.dumps(state))
+'''
+MOCK_COPILOT = r'''
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["SKILLS_TEST_LOG"], "a") as log:
+    log.write(json.dumps({"args": ["copilot", *args], "cwd": os.getcwd()}) + "\n")
+settings = Path(os.environ["COPILOT_HOME"]) / "settings.json"
+state = json.loads(settings.read_text()) if settings.exists() else {}
+directories = state.setdefault("skillDirectories", [])
+if args[:2] == ["skill", "add"] and args[2] not in directories:
+    directories.append(args[2])
+elif args[:2] == ["skill", "remove"]:
+    if args[2] not in directories:
+        sys.exit("Error: No custom, personal, or project skill found")
+    directories.remove(args[2])
+settings.parent.mkdir(parents=True, exist_ok=True)
+settings.write_text(json.dumps(state))
 '''
 
 
@@ -54,6 +100,7 @@ class AgentSkillsTests(unittest.TestCase):
         self.authored.mkdir(parents=True)
         (self.dotfiles / "scripts").mkdir()
         (self.dotfiles / "scripts/lib").symlink_to(REPO / "scripts/lib")
+        (self.dotfiles / "scripts/machine-profile.sh").symlink_to(REPO / "scripts/machine-profile.sh")
         self.manifest = self.authored / "skills.txt"
         self.manifest.write_text("")
         self.canonical = self.home / ".agents/skills"
@@ -66,11 +113,17 @@ class AgentSkillsTests(unittest.TestCase):
         npx = self.bin / "npx"
         npx.write_text("#!" + sys.executable + "\n" + MOCK_NPX)
         npx.chmod(0o755)
+        copilot = self.bin / "copilot"
+        copilot.write_text("#!" + sys.executable + "\n" + MOCK_COPILOT)
+        copilot.chmod(0o755)
+        self.work = self.home / ".local/share/dotfiles/work-skills"
+        self.personal = self.home / ".local/share/dotfiles/personal-skills"
         self.env = dict(os.environ, HOME=str(self.home), DOTFILES=str(self.dotfiles),
                         XDG_CONFIG_HOME=str(self.home / ".config"),
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         SKILLS_TEST_LOG=str(self.log))
-        for key in ("BASH_ENV", "ENV", "SKILLS_TEST_FAIL", "SKILLS_TEST_NOOP"):
+        for key in ("BASH_ENV", "ENV", "SKILLS_TEST_FAIL", "SKILLS_TEST_NOOP",
+                    "COPILOT_HOME", "DOTFILES_PROFILE"):
             self.env.pop(key, None)
 
     def run_script(self, name, *args):
@@ -101,6 +154,25 @@ class AgentSkillsTests(unittest.TestCase):
         state["skills"][name] = {"source": source}
         self.lock.write_text(json.dumps(state))
         return directory
+
+    def collection_skill(self, root, name="sample", source="owner/repo"):
+        directory = root / ".agents/skills" / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text("keep\n")
+        lock = root / "skills-lock.json"
+        state = json.loads(lock.read_text()) if lock.exists() else {"skills": {}}
+        state["skills"][name] = {"source": source}
+        lock.write_text(json.dumps(state))
+        return directory
+
+    def set_profile(self, profile):
+        path = self.home / ".config/dotfiles/profile"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(profile + "\n")
+
+    def registered(self):
+        settings = self.home / ".copilot/settings.json"
+        return json.loads(settings.read_text()).get("skillDirectories", []) if settings.exists() else []
 
     def provider(self):
         directory = self.home / ".claude/skills"
@@ -169,7 +241,9 @@ class AgentSkillsTests(unittest.TestCase):
         local.mkdir()
         (local / "SKILL.md").write_text("local\n")
         for invalid in ("owner/repo|../escape", "owner/repo|--all", "-option/repo|skill",
-                        "owner/repo|good\nother/repo|good", "# disabled: owner/repo|local"):
+                        "owner/repo|good\nother/repo|good", "# disabled: owner/repo|local",
+                        "owner/repo|good(team)", "owner/repo|first(work)",
+                        "# disabled: owner/repo|first(personal)"):
             with self.subTest(invalid=invalid):
                 self.manifest.write_text("owner/repo|first\n" + invalid + "\n")
                 before = self.snapshot()
@@ -563,6 +637,253 @@ echo "issues=$ISSUES"
         self.assertFalse((provider / "old").is_symlink())
         result = self.run_script("sync-agent-skills.sh")
         self.assertNotIn("unlink", result.stdout)
+
+    def test_work_skill_installs_into_registered_work_collection_on_work_machine(self):
+        self.set_profile("work")
+        self.manifest.write_text("owner/repo|enonic (work)\n")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("installed: enonic (owner/repo) in the work collection", result.stdout)
+        self.assertIn("registered: work collection with Copilot", result.stdout)
+        add = self.calls()[0]
+        self.assertEqual(add["cwd"], str(self.work))
+        self.assertNotIn("-g", add["args"])
+        self.assertEqual(add["args"][add["args"].index("--agent") + 1], "github-copilot")
+        self.assertTrue((self.work / ".agents/skills/enonic/SKILL.md").exists())
+        self.assertFalse((self.canonical / "enonic").exists())
+        self.assertEqual(self.registered(), [str(self.work / ".agents/skills")])
+        before, calls = self.snapshot(), len(self.calls())
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(self.calls()), calls)
+
+    def test_work_machine_moves_matching_global_install_and_keeps_other_sources(self):
+        self.set_profile("work")
+        self.installed("enonic")
+        self.installed("foreign", source="someone/else")
+        self.manifest.write_text("owner/repo|enonic(work)\nowner/repo|foreign(work)\n")
+        result = self.run_script("sync-agent-skills.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("foreign exists in " + str(self.canonical) + " from someone/else", result.stderr)
+        self.assertTrue((self.work / ".agents/skills/enonic/SKILL.md").exists())
+        self.assertFalse((self.canonical / "enonic").exists())
+        self.assertNotIn("enonic", json.loads(self.lock.read_text())["skills"])
+        self.assertEqual((self.canonical / "foreign/SKILL.md").read_text(), "keep\n")
+        self.assertFalse((self.work / ".agents/skills/foreign").exists())
+        actions = [(call["args"][2], call["args"][3]) for call in self.calls()
+                   if call["args"][0] != "copilot"]
+        self.assertEqual(actions, [("add", "owner/repo"), ("remove", "enonic")])
+
+    def test_failed_collection_install_keeps_global_copy(self):
+        self.set_profile("work")
+        self.installed("enonic")
+        self.manifest.write_text("owner/repo|enonic(work)\n")
+        self.env["SKILLS_TEST_NOOP"] = "1"
+        result = self.run_script("sync-agent-skills.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("installation could not be verified in the work collection", result.stderr)
+        self.assertTrue((self.canonical / "enonic/SKILL.md").exists())
+        self.assertEqual([call["args"][2] for call in self.calls()], ["add"])
+
+    def test_personal_machine_skips_work_skills_and_removes_work_collection(self):
+        self.set_profile("personal")
+        self.manifest.write_text("owner/repo|enonic(work)\n")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout + result.stderr, "")
+        self.assertFalse(self.calls())
+        audit = self.run_script("audit-skills.sh")
+        self.assertEqual(audit.returncode, 0, audit.stdout)
+        self.assertNotIn("enonic", audit.stdout)
+
+        self.collection_skill(self.work, "enonic")
+        self.collection_skill(self.work, "local-only", source="someone/else")
+        (self.home / ".copilot").mkdir()
+        (self.home / ".copilot/settings.json").write_text(json.dumps(
+            {"skillDirectories": [str(self.work / ".agents/skills"), "/other"]}))
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("uninstalled: enonic (owner/repo) in the work collection", result.stdout)
+        self.assertIn("unregistered: work collection from Copilot", result.stdout)
+        self.assertIn("local-only in the work collection is not in the manifest", result.stderr)
+        self.assertEqual(self.registered(), ["/other"])
+        self.assertTrue((self.work / ".agents/skills/local-only/SKILL.md").exists())
+        (self.work / ".agents/skills/local-only/SKILL.md").unlink()
+        (self.work / ".agents/skills/local-only").rmdir()
+        lock = json.loads((self.work / "skills-lock.json").read_text())
+        lock["skills"].pop("local-only")
+        (self.work / "skills-lock.json").write_text(json.dumps(lock))
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("removed: empty work collection", result.stdout)
+        self.assertFalse(self.work.exists())
+
+    def test_personal_skill_moves_between_global_and_personal_collection_with_profile(self):
+        self.set_profile("work")
+        (self.home / ".codex").mkdir()
+        claude = self.provider()
+        self.installed("impeccable")
+        (claude / "impeccable").symlink_to(self.canonical / "impeccable")
+        self.manifest.write_text("owner/repo|impeccable(personal)\n")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        skill = self.personal / ".agents/skills/impeccable"
+        self.assertTrue((skill / "SKILL.md").exists())
+        self.assertFalse((self.canonical / "impeccable").exists())
+        for link_dir in (claude, self.home / ".codex/skills"):
+            self.assertEqual(os.readlink(link_dir / "impeccable"), str(skill))
+        self.assertEqual(self.registered(), [])
+        audit = self.run_script("audit-skills.sh", "--fix-symlinks")
+        self.assertEqual(audit.returncode, 0, audit.stdout)
+        self.assertTrue((self.home / ".codex/skills/impeccable").is_symlink())
+
+        self.set_profile("personal")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("installed: impeccable (owner/repo)\n", result.stdout)
+        self.assertIn("uninstalled: impeccable (owner/repo) in the personal collection", result.stdout)
+        self.assertTrue((self.canonical / "impeccable/SKILL.md").exists())
+        self.assertFalse(self.personal.exists())
+        self.assertFalse((self.home / ".codex/skills/impeccable").is_symlink())
+        self.assertFalse((claude / "impeccable").is_symlink())
+
+    def test_missing_profile_leaves_scoped_skills_alone(self):
+        self.installed("enonic")
+        self.manifest.write_text("owner/repo|enonic(work)\nowner/repo|shared\n")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 work or personal skill(s) skipped: no machine profile", result.stderr)
+        self.assertTrue((self.canonical / "enonic/SKILL.md").exists())
+        self.assertEqual([call["args"][4] for call in self.calls()], ["--skill"])
+
+    def test_dry_run_and_disabled_entries_cover_collections(self):
+        self.set_profile("work")
+        self.installed("enonic")
+        self.collection_skill(self.work, "old")
+        self.manifest.write_text("owner/repo|enonic(work)\n# disabled: owner/repo|old(work)\n")
+        before = self.snapshot()
+        result = self.run_script("sync-agent-skills.sh", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("would install: enonic from owner/repo in the work collection", result.stdout)
+        self.assertIn("would uninstall: enonic from owner/repo\n", result.stdout)
+        self.assertIn("would uninstall: old from owner/repo in the work collection", result.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(self.calls())
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.work / ".agents/skills/old").exists())
+        self.assertTrue((self.work / ".agents/skills/enonic").exists())
+
+    def test_update_runs_project_update_in_existing_collections_only(self):
+        self.collection_skill(self.work, "enonic")
+        result = self.run_script("sync-agent-skills.sh", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [{"args": ["-y", "skills", "update", "--project", "-y"],
+                                         "cwd": str(self.work)}])
+        self.env["SKILLS_TEST_FAIL"] = "1"
+        result = self.run_script("sync-agent-skills.sh", "--update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not update the work collection", result.stderr)
+
+    def test_audit_reports_exposed_work_skills_and_registration(self):
+        self.set_profile("work")
+        self.installed("enonic")
+        self.manifest.write_text("owner/repo|enonic(work)\n")
+        audit = self.run_script("audit-skills.sh")
+        self.assertIn("enonic (missing in the work collection", audit.stdout)
+        self.assertIn("enonic (work skill exposed — run", audit.stdout)
+        self.assertEqual(self.run_script("sync-agent-skills.sh").returncode, 0)
+        audit = self.run_script("audit-skills.sh")
+        self.assertEqual(audit.returncode, 0, audit.stdout)
+        self.assertIn("no issues found", audit.stdout)
+        (self.home / ".copilot/settings.json").write_text("{}")
+        audit = self.run_script("audit-skills.sh")
+        self.assertIn("work collection not registered with Copilot", audit.stdout)
+        self.set_profile("personal")
+        (self.home / ".copilot/settings.json").write_text(json.dumps(
+            {"skillDirectories": [str(self.work / ".agents/skills")]}))
+        audit = self.run_script("audit-skills.sh")
+        self.assertIn("work collection still registered with Copilot", audit.stdout)
+        self.assertIn("enonic (also installed in the work collection", audit.stdout)
+
+    def test_global_removal_never_deletes_real_agent_folder(self):
+        self.set_profile("work")
+        self.installed("enonic")
+        own = self.provider() / "enonic"
+        own.mkdir()
+        (own / "SKILL.md").write_text("mine\n")
+        self.manifest.write_text("owner/repo|enonic(work)\n")
+        result = self.run_script("sync-agent-skills.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(own) + " would be deleted by uninstalling enonic", result.stderr)
+        self.assertEqual((own / "SKILL.md").read_text(), "mine\n")
+        self.assertTrue((self.canonical / "enonic/SKILL.md").exists())
+        self.assertFalse(self.work.exists())
+        self.assertFalse(self.calls())
+
+    def test_collection_commands_ignore_a_global_default_scope(self):
+        config = self.home / ".config/skills/config.yaml"
+        config.parent.mkdir(parents=True)
+        config.write_text("scope: global\n")
+        self.set_profile("work")
+        self.manifest.write_text("owner/repo|impeccable(personal)\n")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.personal / ".agents/skills/impeccable/SKILL.md").exists())
+        self.assertFalse((self.canonical / "impeccable").exists())
+        self.set_profile("personal")
+        result = self.run_script("sync-agent-skills.sh", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.canonical / "impeccable/SKILL.md").exists())
+        self.assertFalse(self.personal.exists())
+
+    def test_personal_links_require_verified_entry_and_separate_folder(self):
+        self.set_profile("work")
+        self.collection_skill(self.personal, "impeccable")
+        self.collection_skill(self.personal, "foreign", source="someone/else")
+        self.collection_skill(self.personal, "worky")
+        self.manifest.write_text("owner/repo|impeccable(personal)\nowner/repo|foreign(personal)\n"
+                                 "owner/repo|worky(work)\n")
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude/skills").symlink_to(self.canonical)
+        result = self.run_script("sync-agent-skills.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("resolves to " + str(self.canonical), result.stderr)
+        self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), [])
+        audit = self.run_script("audit-skills.sh")
+        self.assertIn("resolves to " + str(self.canonical), audit.stdout)
+
+        (self.home / ".claude/skills").unlink()
+        claude = self.provider()
+        result = self.run_script("sync-agent-skills.sh")
+        self.assertIn("foreign exists in the personal collection from someone/else", result.stderr)
+        self.assertEqual(os.readlink(claude / "impeccable"),
+                         str(self.personal / ".agents/skills/impeccable"))
+        self.assertFalse((claude / "foreign").is_symlink())
+        self.assertFalse((claude / "worky").is_symlink())
+        (claude / "foreign").symlink_to(self.personal / ".agents/skills/foreign")
+        audit = self.run_script("audit-skills.sh")
+        self.assertIn(str(claude / "foreign") + " (link into the personal collection no longer wanted",
+                      audit.stdout)
+
+    def test_update_refuses_dry_run(self):
+        self.collection_skill(self.work, "enonic")
+        result = self.run_script("sync-agent-skills.sh", "--dry-run", "--update")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--update cannot be combined with --dry-run", result.stderr)
+        self.assertFalse(self.calls())
+
+    def test_audit_fails_collection_skill_without_skill_md(self):
+        self.set_profile("work")
+        self.collection_skill(self.work, "enonic")
+        (self.work / ".agents/skills/enonic/SKILL.md").unlink()
+        self.lock.write_text(json.dumps({"skills": {}}))
+        self.manifest.write_text("owner/repo|enonic(work)\n")
+        audit = self.run_script("audit-skills.sh")
+        self.assertNotEqual(audit.returncode, 0)
+        self.assertIn("enonic (no readable SKILL.md in the work collection)", audit.stdout)
 
     def test_invalid_external_sources_are_rejected_before_changes(self):
         for invalid in ("/absolute/skills", "relative/skills", "~/a/../b", "~/", "~/$(touch x)"):

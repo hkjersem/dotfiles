@@ -58,17 +58,36 @@ permits removing this brief and its index entry instead of archiving it.
   duplicate names, including disabled declarations.
 - `(personal)` mirrors `(work)`: personal-profile Macs install it like a
   shared skill for every agent. Work-profile Macs install it into a
-  machine-local personal collection registered only in the clean home, so
-  work sessions never load it, and do not link it to Claude or Codex, which
-  have no context split (as with the work collection). First entry:
-  `impeccable`, currently disabled in the manifest. (16. desember 2026, agreed)
+  machine-local personal collection outside `~/.agents/skills`, which the
+  default Copilot home always reads. The clean home registers it, so work
+  Copilot sessions never load it, and it is linked into `~/.claude/skills` and
+  `~/.codex/skills`: Claude and Codex count as personal tools until they get
+  their own context split (roadmap idea), so they get personal skills but
+  never work skills. First entry: `impeccable`. (16. desember 2026, agreed)
 - Machine profile controls automatic work-skill installation: work machines
   install them into one central work collection; personal machines do not
   download/install missing work declarations or warn that they are missing.
+- Profile switches move skills between locations. Personal to work: install
+  `(work)` skills and move `(personal)` skills from `~/.agents/skills` into the
+  personal collection. Work to personal: move the personal collection back
+  into `~/.agents/skills` and remove the work collection. Removal and moves
+  take only skills declared in the manifest whose lock entry has the same
+  source, as `# disabled:` removal already does; undeclared skills and skills
+  from another source stay where they are and are reported with their path.
+  No content hashing: installed skills are never edited by hand, only
+  installed from the manifest or linked from this repository.
+  The collection folder and its Copilot registration go once it is empty.
+  The same rule applies when the global Enonic installs move.
+  (16. desember 2026, agreed)
+- Until step 3, step 2 registers the work collection in the default
+  `~/.copilot` home with `copilot skill add`, so Copilot keeps seeing Enonic
+  in every folder, as today, while Claude and Codex lose it. This is only a
+  bridge: step 3 is not done until personal and clean folders use a home
+  without that registration, so work skills no longer load there.
+  (16. desember 2026, agreed)
 - The work machine profile automatically enables clean/work switching;
   personal-profile machines retain normal Copilot behaviour. No separate
-  opt-in or `copilot-work` command. Profile changes retain saved sessions and
-  installed work content.
+  opt-in or `copilot-work` command. Profile changes retain saved sessions.
 - `~/.config/dotfiles/folder-contexts` is the source of truth for context routing,
   the Git identity includes and `repos-status` scan roots. One entry per line,
   `work <path>` or `personal <path>`, `~` allowed, `#` comments; the most
@@ -185,8 +204,8 @@ permits removing this brief and its index entry instead of archiving it.
   and symlinks, write atomically and preserve unmanaged includes. Test Git
   behaviour in isolated homes.
 - Existing global Enonic installations on other Macs are inventoried and
-  reported on either profile; modified or unmanaged content is never removed
-  automatically.
+  reported on either profile; undeclared content or content from another
+  source is never removed automatically.
 - Plain work Copilot intentionally sees installed Nav agents/skills in its
   home, but not Nav Pilot's custom instruction-directory export.
 - Update the `skills.txt` header, which describes every entry as global.
@@ -218,11 +237,11 @@ Existing globally installed skills and sources:
 - `enonic/agent-toolkit`: `enonic-cli`, `xp-app-debugger`, `xp-app-upgrader`.
 
 Declare these with `(work)`. They currently have global installer lock entries
-but no dotfiles manifest declarations. Compare content and preserve provenance
-before removing global installations, lock entries and verified provider links.
-Do not silently remove local edits. Migration intentionally removes blanket
-Enonic availability from Claude/Codex too; adding work launchers for those tools
-is not part of this change.
+but no dotfiles manifest declarations. Match the lock entry's source against
+the declaration before removing global installations, lock entries and
+verified provider links, and keep the source in the collection's lock.
+Migration intentionally removes blanket Enonic availability from Claude/Codex
+too; adding work launchers for those tools is not part of this change.
 
 Keep shared global updates and Nav Pilot sync intact. Add work-collection
 maintenance and audit that respect profile/install versus exposure rules.
@@ -261,6 +280,12 @@ Unknown local skills must not be classified as work from their names alone.
   narrowly granted collection. A real sandboxed Copilot 1.0.106 process listed
   a registered skill in that collection. This does not establish execution of
   skill helpers, authenticated turns, session restoration or awake hooks.
+- Skill discovery probe (16. desember 2026), in disposable homes: Copilot CLI
+  1.0.128 with `COPILOT_HOME` set listed only built-in skills, not
+  `~/.agents/skills`, and listed a folder added with `copilot skill add`; the
+  default home listed the global Enonic skills. Codex 0.178.0's app server
+  (`skills/list`) listed skills from both `~/.agents/skills` and
+  `$CODEX_HOME/skills`, including a symlinked skill folder there.
 - Isolated Git probe (9. november 2026): a marker included through
   `includeIf.gitdir` applies to a work repository's linked worktree in a
   personal folder, and not to a personal repository's worktree in a work
@@ -281,8 +306,12 @@ Recheck installed versions when implementing. References:
    Done (16. desember 2026): set and unset confirmed in a real terminal, this
    Mac migrated from the older block, and folder and context completion added.
 2. Manifest `(work)` and `(personal)` parsing and work- and
-   personal-collection sync/update/audit. Registering the personal collection
+   personal-collection sync/update/audit. The work collection is registered in
+   the default Copilot home as a bridge; registering the personal collection
    in the clean home waits for step 3.
+   Implemented with isolated tests (16. desember 2026). Manifest entries
+   declared and this Mac migrated (17. desember 2026); other Macs migrate on
+   their next sync.
 3. Classification, clean-home setup and home selection, preserving
    the completed model migration and compatible restoration/reporting. Replace
    shell-start home assumptions with per-session resolution. Extend positional
@@ -321,7 +350,9 @@ Recheck installed versions when implementing. References:
   instruction directory, identifying that entry without flagging unrelated
   custom directories or changing the environment.
 - [ ] Profile transitions reconcile only owned exposure and
-  preserve modified/foreign content; no duplicate reinstalls or silent fallback.
+  preserve undeclared and foreign content; no duplicate reinstalls or silent fallback.
+- [ ] Copilot sessions in personal and clean folders do not load `(work)`
+  skills: the step 2 bridge registration is gone from every home they use.
 - [ ] Direct and sandboxed work Copilot can use Enonic; shared skills remain
   available in both contexts. No per-project configuration is necessary.
 - [ ] Model precedence, authentication, appropriate MCP settings, awake hooks,

@@ -700,8 +700,9 @@ See [the eval and feedback loop](docs/agent-skills.md#eval-and-feedback-loop).
 
 `agents/skills/skills.txt` lists third-party global skills installed on every
 machine, and `agents/skills/sources.txt` lists skill directories owned by other
-repositories. Machine-specific skills remain local and are not removed by the
-sync.
+repositories. Entries marked `(work)` or `(personal)` are placed by the machine
+profile; see [work and personal skills](docs/agent-skills.md#work-and-personal-skills).
+Machine-specific skills remain local and are not removed by the sync.
 
 ```sh
 bash scripts/sync-agent-skills.sh --dry-run

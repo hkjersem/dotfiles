@@ -1,6 +1,10 @@
-# Global third-party skills to install on every machine.
-# Format: source|skill-name
+# Third-party skills to install on every machine.
+# Format: source|skill-name, optionally followed by (work) or (personal)
 # Disable and uninstall a managed skill with: # disabled: source|skill-name
+#
+# Unmarked skills are global. (work) skills are installed only on work Macs, in
+# a separate collection; (personal) skills are global on personal Macs and kept
+# out of Copilot on work Macs. See docs/agent-skills.md.
 #
 # Machine-specific skills do not belong here. Existing skills with the same
 # name are reported as conflicts and left unchanged.
@@ -23,10 +27,24 @@ onmax/nuxt-skills|vite
 onmax/nuxt-skills|vitest
 onmax/nuxt-skills|vue
 
-pbakaus/impeccable|impeccable
+pbakaus/impeccable|impeccable (personal)
 
 vercel-labs/agent-skills|vercel-react-best-practices
 vercel-labs/agent-skills|web-design-guidelines
 # disabled: vercel-labs/skills|find-skills
+
+enonic/agent-toolkit|enonic-cli (work)
+enonic/agent-toolkit|enonic-docs (work)
+enonic/agent-toolkit|xp-app-debugger (work)
+enonic/agent-toolkit|xp-app-upgrader (work)
+
+webmaxru/enonic-agent-skills|enonic-app-manager (work)
+webmaxru/enonic-agent-skills|enonic-content-management (work)
+webmaxru/enonic-agent-skills|enonic-content-type-generator (work)
+webmaxru/enonic-agent-skills|enonic-controller-generator (work)
+webmaxru/enonic-agent-skills|enonic-event-manager (work)
+webmaxru/enonic-agent-skills|enonic-guillotine-query-builder (work)
+webmaxru/enonic-agent-skills|enonic-library-reference (work)
+webmaxru/enonic-agent-skills|enonic-nextxp-integration (work)
 
 vueuse/skills|vueuse-functions

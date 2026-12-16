@@ -68,6 +68,7 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 - **Bun 1.4 support**: use `bun audit fix`, check the `bun outdated` parsing after the Rust rewrite, and fix the outdated "bun does not support catalogs" message. When: Bun is installed on a machine.
 - **codex-resume queue start**: the experimental `thread/queue/start` or `codex queue` could send right away instead of waiting for the app. `--reset` also ignores `rateLimitsByLimitId`. When: next codex-resume change.
 - **COPILOT_HOME warning**: setting it stops Copilot from reading `~/.agents/skills`, so the audit could warn when it is set. When: next time `audit-skills.sh` changes.
+- **Context split for Claude and Codex**: on work Macs, give them the same work and personal homes as Copilot (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) so work skills reach them only in work folders; until then they get personal skills and no work skills. When: work skills are wanted in Claude or Codex.
 - **Manage agent hooks, MCP and plugins**: Claude, Codex and Copilot all support user-level hooks and MCP. Keep files that hold secrets out of Git. When: a hook or MCP server is wanted on every machine.
 - **Skill trigger evals**: check that each authored skill's description makes agents load it for the right prompts and not for near-misses; `skill-evals.py` only warns when the with-skill arm skips the skill. When: a skill fails to load in real use, or its description changes.
 
