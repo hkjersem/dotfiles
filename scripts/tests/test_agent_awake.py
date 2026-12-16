@@ -56,6 +56,9 @@ class HomeTestCase(unittest.TestCase):
         environment = patch.dict(os.environ, {"HOME": str(self.home)})
         environment.start()
         self.addCleanup(environment.stop)
+        # Running inside an agent exports its home; the tests read agent files from HOME.
+        for variable in ("COPILOT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+            os.environ.pop(variable, None)
         self.holds = self.home / ".cache/agent-awake/holds"
 
 
