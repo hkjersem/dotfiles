@@ -391,11 +391,14 @@ zpty -d z
             with self.subTest(suffix=suffix):
                 offered = self.complete(["git"], suffix, native_git=True)["git"]
                 self.assertTrue({"24h", "7d", "2w"}.issubset(offered), offered)
+                if suffix == " amend-date ":
+                    self.assertIn("verify", offered)
                 numbered = self.complete(["git"], suffix + "1", native_git=True)["git"]
                 self.assertTrue({"1m", "1h", "1d", "1w"}.issubset(numbered), numbered)
                 commits = self.complete(["git"], suffix + "1d ", native_git=True)["git"]
                 self.assertIn("HEAD", commits)
                 self.assertTrue(any(re.fullmatch(r"[0-9a-f]{7,40}", item) for item in commits), commits)
+        self.assertFalse(self.complete(["git"], " amend-date verify ", native_git=True)["git"])
 
     def test_profile_names_are_completed_only_for_the_first_argument(self):
         for suffix, expected in (

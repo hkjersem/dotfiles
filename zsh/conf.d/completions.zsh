@@ -320,11 +320,19 @@ compdef _dotfiles_clean_agents clean-agents
 # Git and machine setup
 
 _git-amend-date() {
+  if [[ ${words[2]:-} == verify || ${words[3]:-} == verify ]]; then
+    _arguments '2:commit count:'
+    return
+  fi
+  local first_arg='1:age, quoted date or verify:_alternative "age:age:_dotfiles_age" "mode:mode:(verify)"'
+  if (( ${words[(Ie)--shift]} || ${words[(Ie)--relative]} )); then
+    first_arg='1:age:_dotfiles_age'
+  fi
   _arguments \
     '(-h --help)'{-h,--help}'[Show help]' \
     '(--relative)--shift[Subtract from each existing date instead of now]' \
     '(--shift)--relative[Add to the first parent’s committer date]' \
-    '1:age or quoted date:_dotfiles_age' \
+    "$first_arg" \
     '2:commit:__git_commits'
 }
 zstyle ':completion:*:*:git:*' user-commands 'amend-date:Change commit dates'

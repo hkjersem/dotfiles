@@ -207,6 +207,23 @@ warning depends on the last fetch. Staged files, commit contents, messages and
 identities stay intact. No commit hooks run; signed rewrites are refused.
 Coordinate before rewriting published commits.
 
+`git amend-date verify [n]` checks both date fields against every parent
+of each commit in HEAD's first-parent history. It checks all commits by default
+or the most recent `n`, including comparisons with parents outside that range.
+Equal dates are allowed; violations exit with status 1 and errors with status 2.
+Shallow repositories may need more history. Verification never rewrites history.
+For each affected commit, it shows the whole-minute `--relative` range safe
+against all parents and the first-parent child for any command-start second.
+When possible it suggests one command for the oldest fixable commit; otherwise
+it explains why. If a commit has no room, it also considers its first parent,
+even outside the selected `n`. Suggestions set both dates and may move one
+earlier; exact-date suggestions use the existing committer time zone for both.
+It simulates suggestions in memory to report how many fixes the checked commits
+need, but reports uncertainty if timing changes the outcome or the bounded
+simulation cannot finish. It also reports when suggestions are blocked. After
+applying one, verify again: descendant hashes change and other dates may need
+fixes. The normal preview and confirmation still apply.
+
 The setup writes `~/.gitconfig_local`, `~/.gitconfig_local_work`, and
 `~/.gitconfig_local_personal` as needed. These files stay outside the repository.
 Re-running asks before replacing the managed block and preserves other settings

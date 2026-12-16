@@ -9,6 +9,7 @@ for arg in "$@"; do
 Usage: git amend-date <age | date> [commit]
        git amend-date --shift <age> [commit]
        git amend-date --relative <age> [commit]
+       git amend-date verify [n]
 
 {summary}
 
@@ -31,6 +32,22 @@ Commit contents, messages, identities, working tree and index are preserved.
 No commit hooks run. Signed commits anywhere in the rewrite are refused.
 Hashes change; published commits require coordinated rewriting.
 
+verify checks author and committer dates against the corresponding dates of
+every parent, following HEAD's first-parent history. Equal dates are valid.
+Checks all commits by default, or the most recent n commits (including their
+parents outside the selection). Exits 1 for violations or 2 for errors, without
+changing history. Shallow repositories may require more history to verify.
+Shows safe --relative whole-minute ranges against all parents and the
+first-parent child, allowing for any command-start second. Suggests one
+command for the oldest fixable commit or explains why it cannot. If there is
+no room, it also considers the first parent, even outside the selected n.
+Suggestions set both dates and may move a date earlier; they require confirmation.
+Exact-date suggestions use the commit's committer time zone for both dates.
+Simulates suggested fixes in memory and reports a count for the checked commits
+only when it is certain across start seconds. Reports blocked or uncertain
+cases, including when the bounded simulation cannot finish.
+Verify again after applying: hashes change and other dates may need fixes.
+
   --shift     Move each existing date back by the given age
   --relative  Set both dates relative to the first parent's committer date
   -h, --help  Show help
@@ -41,6 +58,14 @@ EOF
       ;;
   esac
 done
+
+if [[ ${1:-} == verify ]]; then
+  if [[ $# -gt 2 || ( $# == 2 && ! $2 =~ ^[0-9]+$ ) || ${2:-1} =~ ^0+$ ]]; then
+    echo "Error: verify expects an optional positive commit count." >&2
+    exit 2
+  fi
+  exec python3 "$SCRIPT_DIR/git-amend-date.py" --verify "${2:-}"
+fi
 
 mode=--ago-seconds
 case ${1:-} in

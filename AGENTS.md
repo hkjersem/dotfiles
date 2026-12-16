@@ -45,8 +45,8 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/clean-docker.py` | Inspect Docker storage and, after confirmation, prune selected build cache, dangling images or (opt-in) stopped containers; never running containers or volumes. See [docs/cleanup.md](docs/cleanup.md) |
 | `scripts/history-delete.zsh` | Sourced by `history-delete`: deletes a numbered event from the current zsh's history |
 | `scripts/history-delete.py` | Helper for history-delete: atomically rewrites saved history under zsh's lock-file convention |
-| `scripts/git-amend-date.sh` | `git amend-date` help, optional commit selection and duration parsing using the shared age parser; delegates rewriting to its Python helper |
-| `scripts/git-amend-date.py` | Previews, confirms and rewrites commit dates on the current branch; refuses signed commits and older merge rewrites |
+| `scripts/git-amend-date.sh` | `git amend-date` help, verification dispatch, commit selection and duration parsing using the shared age parser |
+| `scripts/git-amend-date.py` | Verifies commit chronology or previews, confirms and rewrites commit dates; refuses signed commits and older merge rewrites |
 | `scripts/install-zsh-plugins.sh` | Clone or pull oh-my-zsh and custom plugins — called by both `applications.sh` and `update.sh` |
 | `scripts/audit.sh` | Read-only drift detection — compares repo declarations vs installed state |
 | `scripts/audit-repo.sh` | Read-only repository triage: Git, stale branches, files, docs naming, tests and build, plus package checks that may use the network. Aliased as `audit-repo`; see [docs/audit-repo.md](docs/audit-repo.md) |

@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -69,6 +70,333 @@ class AmendDateTests(unittest.TestCase):
 
     def dates(self):
         return [int(value) for value in self.git("show", "-s", "--format=%at %ct").split()]
+
+    def apply_suggestion(self, result, env=None):
+        suggestions = [line.strip() for line in result.stdout.splitlines()
+                       if line.strip().startswith("git amend-date ")]
+        self.assertEqual(len(suggestions), 1, result.stdout)
+        command = shlex.split(suggestions[0])
+        self.assertEqual(command[:2], ["git", "amend-date"])
+        self.run_amend(*command[2:], env=env)
+        return command
+
+    def test_verify_suggests_oldest_fixable_commit_and_rechecks_after_rewrite(self):
+        self.commit("older problem", 1699999900, 1700200000)
+        older = self.git("rev-parse", "HEAD").strip().decode()
+        self.commit("newer problem", 1699999800, 1700100000)
+        before = self.git("rev-parse", "HEAD")
+        result = self.run_amend("verify", expected=1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertRegex(result.stdout, r"Fix count\s+2 fixes for the checked commits")
+        command = self.apply_suggestion(result)
+        self.assertNotEqual(command[-1], older)
+        self.assertIn("No date fits between parents and child", result.stdout)
+        result = self.run_amend("verify", expected=1)
+        self.assertEqual(self.apply_suggestion(result)[-1], older)
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_suggests_parent_outside_count_when_affected_commit_has_no_room(self):
+        self.commit("parent with late committer", 1700101200, 1700200000)
+        parent = self.git("rev-parse", "HEAD").strip().decode()
+        self.commit("affected child", 1700102400, 1700102400)
+        self.commit("later child", 1700103000, 1700103000)
+        before = self.git("rev-parse", "HEAD")
+        objects = {path.relative_to(self.work / ".git/objects")
+                   for path in (self.work / ".git/objects").rglob("*")}
+        result = self.run_amend("verify", "2", expected=1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertEqual(objects, {path.relative_to(self.work / ".git/objects")
+                                   for path in (self.work / ".git/objects").rglob("*")})
+        self.assertRegex(result.stdout, r"Fix count\s+1 fix is enough for the checked commits")
+        self.assertIn("No date fits between parents and child", result.stdout)
+        self.assertIn("Fix parent of", result.stdout)
+        self.assertIn("safe --relative 0m–29m", result.stdout)
+        self.assertIn("moves a date earlier", result.stdout)
+        self.assertNotIn("Adjacent-date bounds", result.stdout)
+        self.assertNotIn("    Commit:", result.stdout)
+        command = self.apply_suggestion(result)
+        self.assertEqual(command[2:], ["--relative", "10m", parent])
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_reports_when_fix_count_depends_on_start_seconds(self):
+        base = 1700200020
+        self.commit("signed ancestor", base - 90, base - 90)
+        raw = self.git("cat-file", "commit", "HEAD")
+        headers, message = raw.split(b"\n\n", 1)
+        signed = headers + b"\ngpgsig fake\n signature\n\n" + message
+        oid = self.git("hash-object", "-t", "commit", "-w", "--stdin", data=signed).strip().decode()
+        self.git("update-ref", "HEAD", oid)
+        self.commit("older problem", base - 200, base + 30)
+        self.commit("middle problem", base - 120, base - 120)
+        self.commit("newer problem", base - 180, base)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("Depends on command start times or may be blocked", result.stdout)
+        self.git("branch", "second-zero")
+        self.git("branch", "second-thirty")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        clock = bin_dir / "date"
+        env = {"PATH": f"{bin_dir}:{self.env['PATH']}"}
+        self.git("switch", "-q", "second-zero")
+        clock.write_text("#!/bin/sh\nprintf '1800000000\\n'\n")
+        clock.chmod(0o755)
+        self.apply_suggestion(result, env=env)
+        blocked = self.run_amend("verify", expected=1)
+        self.assertIn("Cannot finish with suggested fixes", blocked.stdout)
+        self.git("switch", "-q", "second-thirty")
+        clock.write_text("#!/bin/sh\nprintf '1800000030\\n'\n")
+        self.apply_suggestion(result, env=env)
+        for _ in range(2):
+            next_result = self.run_amend("verify", expected=1)
+            self.apply_suggestion(next_result, env=env)
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_counts_independent_fixes(self):
+        for index in range(3):
+            stamp = 1700200020 + index * 12000
+            self.commit(f"normal {index}", stamp, stamp)
+            self.commit(f"early {index}", stamp - 600, stamp - 600)
+            self.commit(f"after {index}", stamp + 600, stamp + 600)
+        for count in (3, 2, 1):
+            result = self.run_amend("verify", expected=1)
+            detail = "1 fix is enough" if count == 1 else f"{count} fixes"
+            self.assertIn(f"{detail} for the checked commits", result.stdout)
+            self.apply_suggestion(result)
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_reports_simulation_limit_instead_of_guessing(self):
+        self.commit("early", 1699999900, 1700100000)
+        spec = importlib.util.spec_from_file_location("amend_date", REPO / "scripts/git-amend-date.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        previous = Path.cwd()
+        captured = io.StringIO()
+        try:
+            os.chdir(self.work)
+            with patch.dict(os.environ, self.env, clear=True), \
+                    patch.object(module, "SIMULATION_MAX_STATES", 1), redirect_stdout(captured):
+                self.assertEqual(module.verify(""), 1)
+        finally:
+            os.chdir(previous)
+        self.assertIn("Unknown: simulation limit reached", captured.getvalue())
+        self.assertNotRegex(captured.getvalue(), r"Fix count\s+\d+ fix")
+
+    def test_verify_refuses_parent_suggestion_if_parent_is_signed(self):
+        self.commit("signed parent", 1700101200, 1700200000)
+        raw = self.git("cat-file", "commit", "HEAD")
+        headers, message = raw.split(b"\n\n", 1)
+        signed = headers + b"\ngpgsig fake\n signature\n\n" + message
+        oid = self.git("hash-object", "-t", "commit", "-w", "--stdin", data=signed).strip().decode()
+        self.git("update-ref", "HEAD", oid)
+        self.commit("affected child", 1700102400, 1700102400)
+        self.commit("later child", 1700103000, 1700103000)
+        result = self.run_amend("verify", "2", expected=1)
+        self.assertIn("Cannot fix parent of", result.stdout)
+        self.assertIn("the rewrite includes a signed commit", result.stdout)
+        self.assertNotIn("    git amend-date ", result.stdout)
+
+    def test_verify_refuses_parent_suggestion_if_parent_is_a_merge(self):
+        tree = self.git("rev-parse", "HEAD^{tree}").strip().decode()
+        other = self.git("commit-tree", tree, data=b"other parent\n").strip().decode()
+        merge = self.git("commit-tree", tree, "-p", "HEAD", "-p", other,
+                         data=b"late merge\n", env={
+                             "GIT_AUTHOR_DATE": "@1700101200 +0000",
+                             "GIT_COMMITTER_DATE": "@1700200000 +0000",
+                         }).strip().decode()
+        self.git("update-ref", "HEAD", merge)
+        self.commit("affected child", 1700102400, 1700102400)
+        self.commit("later child", 1700103000, 1700103000)
+        result = self.run_amend("verify", "2", expected=1)
+        self.assertIn("Cannot fix parent of", result.stdout)
+        self.assertIn("the rewrite includes a merge", result.stdout)
+        self.assertNotIn("    git amend-date ", result.stdout)
+
+    def test_verify_can_suggest_correcting_a_root_parent(self):
+        tree = self.git("rev-parse", "HEAD^{tree}").strip().decode()
+        root = self.git("commit-tree", tree, data=b"late root\n", env={
+            "GIT_AUTHOR_DATE": "@1700200000 +0000",
+            "GIT_COMMITTER_DATE": "@1700200000 +0000",
+        }).strip().decode()
+        self.git("update-ref", "HEAD", root)
+        self.commit("affected child", 1700102400, 1700102400)
+        self.commit("later child", 1700103000, 1700103000)
+        result = self.run_amend("verify", "2", expected=1)
+        self.assertIn("Root commit: --relative is unavailable", result.stdout)
+        command = self.apply_suggestion(result)
+        self.assertEqual(command[2:], ["@1700102400 +0000", root])
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_suggestion_supports_far_future_dates(self):
+        self.commit("future parent", 4102444800, 4102444800)
+        self.commit("early tip", 1700200000, 1700200000)
+        result = self.run_amend("verify", "1", expected=1)
+        command = self.apply_suggestion(result)
+        self.assertEqual(command[2:4], ["--relative", "0m"])
+        self.assertTrue(all(4102444800 <= stamp <= 4102444859 for stamp in self.dates()))
+        self.assertIn("Chronological", self.run_amend("verify", "1").stdout)
+
+    def test_verify_relative_range_is_safe_at_both_second_and_range_boundaries(self):
+        self.commit("middle", 1700100000, 1700100500)
+        middle = self.git("rev-parse", "HEAD").strip().decode()
+        self.commit("child", 1700100900, 1700101200)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("safe --relative 0m–4m", result.stdout)
+        self.assertIn(f"git amend-date --relative 0m {middle}", result.stdout)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        clock = bin_dir / "date"
+        env = {"PATH": f"{bin_dir}:{self.env['PATH']}"}
+        cases = ((0, 0, 1700100600), (0, 59, 1700100659),
+                 (4, 0, 1700100840), (4, 59, 1700100899))
+        for index in range(len(cases)):
+            self.git("branch", f"case-{index}")
+        for index, (minutes, seconds, expected) in enumerate(cases):
+            with self.subTest(minutes=minutes, seconds=seconds):
+                self.git("switch", "-q", f"case-{index}")
+                clock.write_text(f"#!/bin/sh\nprintf '{1800000000 + seconds}\\n'\n")
+                clock.chmod(0o755)
+                self.run_amend("--relative", f"{minutes}m", middle, env=env)
+                self.assertEqual(self.git("show", "-s", "--format=%at %ct", "HEAD~1").strip(),
+                                 f"{expected} {expected}".encode())
+                self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_range_includes_parent_author_date(self):
+        self.commit("parent with later author", 1700100730, 1700100600)
+        self.commit("middle", 1700100600, 1700100600)
+        self.commit("child", 1700100900, 1700100900)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("safe --relative 3m–4m", result.stdout)
+        self.apply_suggestion(result)
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_uses_exact_date_when_range_is_narrower_than_a_minute(self):
+        self.commit("middle", 1700100000, 1700100500)
+        self.commit("child", 1700100600, 1700100600)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("No safe whole-minute --relative range", result.stdout)
+        command = self.apply_suggestion(result)
+        self.assertEqual(command[2], "@1700100600 +0200")
+        raw = self.git("cat-file", "commit", "HEAD~1")
+        self.assertRegex(raw, rb"(?m)^author .* 1700100600 \+0200$")
+        self.assertRegex(raw, rb"(?m)^committer .* 1700100600 \+0200$")
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_warns_if_safe_fix_must_move_a_date_earlier(self):
+        self.commit("middle", 1700099999, 1700200000)
+        self.commit("child", 1700100900, 1700100900)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("2 of 4 commit(s); 2 date comparison(s)", result.stdout)
+        self.assertIn("1 fix is enough for the checked commits", result.stdout)
+        self.assertIn("moves a date earlier", result.stdout)
+        command = self.apply_suggestion(result)
+        self.assertEqual(command[2], "@1700100900 +0200")
+        self.assertEqual(self.git("show", "-s", "--format=%at %ct", "HEAD~1").strip(),
+                         b"1700100900 1700100900")
+        self.assertIn("Chronological", self.run_amend("verify").stdout)
+
+    def test_verify_explains_signed_blocker_and_suggests_fixable_head(self):
+        self.commit("signed problem", 1699999900, 1700000000)
+        raw = self.git("cat-file", "commit", "HEAD")
+        headers, message = raw.split(b"\n\n", 1)
+        signed = headers + b"\ngpgsig fake\n signature\n\n" + message
+        oid = self.git("hash-object", "-t", "commit", "-w", "--stdin", data=signed).strip().decode()
+        self.git("update-ref", "HEAD", oid)
+        self.commit("unsigned problem", 1699999800, 1699999900)
+        tip = self.git("rev-parse", "HEAD").strip().decode()
+        result = self.run_amend("verify", expected=1)
+        self.assertIn(f"{oid[:12]}           Cannot suggest a fix: the rewrite includes a signed commit",
+                      result.stdout)
+        self.assertIn("Cannot finish with suggested fixes", result.stdout)
+        self.assertEqual(self.apply_suggestion(result)[-1], tip)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("the rewrite includes a signed commit", result.stdout)
+        self.assertNotIn("    git amend-date ", result.stdout)
+
+    def test_verify_explains_detached_and_merge_blockers(self):
+        self.commit("older problem", 1699999900, 1700000000)
+        self.commit("tip", 1700200000, 1700200000)
+        self.git("checkout", "--detach", "-q")
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("an older commit requires a checked-out branch", result.stdout)
+        self.assertNotIn("    git amend-date ", result.stdout)
+        self.git("switch", "-qc", "merges")
+        tree = self.git("rev-parse", "HEAD^{tree}").strip().decode()
+        other = self.git("commit-tree", tree, data=b"other\n").strip().decode()
+        merge = self.git("commit-tree", tree, "-p", "HEAD", "-p", other,
+                         data=b"merge\n", env={
+                             "GIT_AUTHOR_DATE": "@1700300000 +0000",
+                             "GIT_COMMITTER_DATE": "@1700300000 +0000",
+                         }).strip().decode()
+        self.git("update-ref", "HEAD", merge)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("the rewrite includes a merge", result.stdout)
+
+    def test_verify_checks_boundary_both_date_types_and_preserves_state(self):
+        self.commit("mixed dates", 1699999900, 1700200000)
+        self.commit("both early", 1699999800, 1700100000)
+        before = self.git("rev-parse", "HEAD")
+        index = (self.work / ".git/index").read_bytes()
+        result = self.run_amend("verify", "1", expected=1)
+        self.assertIn("1 of 1 commit(s); 2 date comparison(s)", result.stdout)
+        self.assertIn("both early", result.stdout)
+        self.assertNotIn("mixed dates", result.stdout)
+        result = self.run_amend("verify", expected=1)
+        self.assertIn("2 of 4 commit(s); 3 date comparison(s)", result.stdout)
+        self.assertIn("mixed dates", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertEqual((self.work / ".git/index").read_bytes(), index)
+
+    def test_verify_equal_dates_and_invalid_counts(self):
+        self.commit("equal", 1700100000, 1700100600)
+        result = self.run_amend("verify", "100")
+        self.assertIn("3 commit(s) checked", result.stdout)
+        for args in (("verify", "0"), ("verify", "000"), ("verify", "-1"),
+                     ("verify", ""), ("verify", "x"), ("verify", "1", "extra")):
+            with self.subTest(args=args):
+                result = self.run_amend(*args, expected=2)
+                self.assertIn("positive commit count", result.stderr)
+
+    def test_verify_compares_every_merge_parent(self):
+        tree = self.git("rev-parse", "HEAD^{tree}").strip().decode()
+        later = self.git("commit-tree", tree, data=b"other parent\n", env={
+            "GIT_AUTHOR_DATE": "@1700400000 +0000",
+            "GIT_COMMITTER_DATE": "@1700400000 +0000",
+        }).strip().decode()
+        merge = self.git("commit-tree", tree, "-p", "HEAD", "-p", later,
+                         data=b"merge\n", env={
+                             "GIT_AUTHOR_DATE": "@1700300000 +0000",
+                             "GIT_COMMITTER_DATE": "@1700300000 +0000",
+                         }).strip().decode()
+        self.git("update-ref", "HEAD", merge)
+        result = self.run_amend("verify", "1", expected=1)
+        self.assertEqual(result.stdout.count(f"Earlier than parent {later[:12]}"), 2)
+        self.assertEqual(self.apply_suggestion(result)[-1], merge)
+        self.assertTrue(all(1700400000 <= stamp <= 1700400059 for stamp in self.dates()))
+        self.assertIn("Chronological", self.run_amend("verify", "1").stdout)
+
+    def test_verify_fails_when_parent_object_is_missing(self):
+        tree = self.git("rev-parse", "HEAD^{tree}").strip().decode()
+        missing = "a" * 40
+        raw = (f"tree {tree}\nparent {missing}\n"
+               "author A <a@example.invalid> 1700000000 +0000\n"
+               "committer A <a@example.invalid> 1700000000 +0000\n\nbroken\n").encode()
+        oid = self.git("hash-object", "-t", "commit", "-w", "--stdin", data=raw).strip().decode()
+        self.git("update-ref", "HEAD", oid)
+        result = self.run_amend("verify", "1", expected=2)
+        self.assertIn(missing, result.stderr)
+        self.assertNotIn("Chronological", result.stdout)
+
+    def test_verify_reports_shallow_history_as_an_error(self):
+        alias = self.git("config", "alias.amend-date").decode().strip()
+        clone = self.root / "shallow"
+        self.git("clone", "-q", "--depth=1", self.work.as_uri(), str(clone))
+        self.work = clone
+        self.git("config", "alias.amend-date", alias)
+        before = self.git("rev-parse", "HEAD")
+        result = self.run_amend("verify", "1", expected=2)
+        self.assertIn("shallow repository, fetch more history", result.stderr)
+        self.assertNotIn("Chronological", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
 
     def test_explicit_date_changes_only_headers_preserving_index_message_and_identity(self):
         before = self.git("cat-file", "commit", "HEAD")
