@@ -3,7 +3,7 @@
 [Back to README](../README.md)
 
 `clean-caches`, `clean-docker` build cache and dangling images, `clean-agents` and
-`wipe-clean --older-than` record completed runs, and runs that found nothing
+`wipe-clean` record completed runs, and runs that found nothing
 to clean, for `dotfiles-due`. Dry runs, declined confirmations and failures
 do not count; see [dotfiles-due](dotfiles-due.md) for each command's rule.
 

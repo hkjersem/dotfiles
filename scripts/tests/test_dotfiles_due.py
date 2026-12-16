@@ -1,5 +1,6 @@
 """Tests for scripts/dotfiles-due.py and the run log in scripts/lib/run_cadence.py."""
 
+import datetime
 import fcntl
 import json
 import os
@@ -64,14 +65,14 @@ class RunCadenceTestCase(unittest.TestCase):
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
 
-    def due(self, *args, cwd=None):
-        result = subprocess.run([sys.executable, "-B", str(SCRIPT), *args, "--today", TODAY],
+    def due(self, *args, cwd=None, today=TODAY):
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), *args, "--today", today],
                                 cwd=cwd or self.home, env=self.env, capture_output=True, text=True,
                                 timeout=60)
         return result
 
-    def due_json(self, *args, cwd=None):
-        result = self.due(*args, "--json", cwd=cwd)
+    def due_json(self, *args, cwd=None, today=TODAY):
+        result = self.due(*args, "--json", cwd=cwd, today=today)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -191,24 +192,38 @@ class ReportTests(RunCadenceTestCase):
         self.assertIn("overdue since 2026-12-08", text.stdout)
         self.assertNotIn("clean-caches", text.stdout)
 
-    def test_untracked_repository_shows_its_items_until_added_and_forget_removes_them(self):
+    def test_new_repository_items_are_first_due_one_interval_after_it_was_created(self):
         repo = self.make_repo("code/app")
-        report = self.due_json(cwd=repo / ".")
-        [entry] = report["repositories"]
-        self.assertEqual((entry["path"], entry["tracked"]), (str(repo), False))
-        self.assertEqual({row["item"] for row in entry["items"]},
-                         {"wipe-clean", "prune-branches", "audit-repo", "skill agents-md-repair",
-                          "skill doc-sync", "skill repo-audit"})
+        created = datetime.date.today()
+        [entry] = self.due_json(cwd=repo / ".", today=created.isoformat())["repositories"]
+        self.assertEqual((entry["path"], entry["tracked"], entry["items"]), (str(repo), False, []))
         self.assertIn("Not tracked yet", self.due(cwd=repo).stdout)
         self.assertEqual(self.entries(), [])
 
+        later = (created + datetime.timedelta(days=90)).isoformat()
+        rows = {row["item"]: row for row in self.due_json(cwd=repo, today=later)["repositories"][0]["items"]}
+        self.assertEqual(set(rows), {"wipe-clean", "prune-branches", "audit-repo", "skill agents-md-repair",
+                                     "skill doc-sync", "skill repo-audit"})
+        self.assertEqual((rows["audit-repo"]["since"], rows["audit-repo"]["next_due"]),
+                         (created.isoformat(), (created + datetime.timedelta(days=30)).isoformat()))
+        self.assertIn("never run, due since", self.due(cwd=repo, today=later).stdout)
+        soon = self.due("--all", cwd=repo, today=created.isoformat())
+        self.assertNotIn("never run,", soon.stdout)
+
         added = self.due("--add", str(repo))
         self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertIn("first due one interval after", added.stdout)
         self.assertTrue(self.due_json("--all")["repositories"][0]["tracked"])
+        listed = {row["item"]: row for row in self.due_json("--all", today=created.isoformat())
+                  ["repositories"][0]["items"]}
+        self.assertFalse(listed["audit-repo"]["due"])
+        self.assertIn(f"never run, first due {listed['audit-repo']['next_due']}",
+                      self.due("--all", today=created.isoformat()).stdout)
         run_cadence.record("audit-repo", "completed", repo=str(repo))
-        items = {row["item"] for row in self.due_json(cwd=repo)["repositories"][0]["items"]}
-        self.assertEqual(items, {"wipe-clean", "prune-branches", "skill agents-md-repair", "skill doc-sync",
-                                 "skill repo-audit"})
+        audit = {row["item"]: row for row in self.due_json("--all", today=later)["repositories"][0]["items"]}
+        self.assertEqual((audit["audit-repo"]["last_run"], audit["audit-repo"]["since"]),
+                         (created.isoformat(), None))
+        self.assertEqual(audit["audit-repo"]["next_due"], (created + datetime.timedelta(days=30)).isoformat())
 
         forgotten = self.due("--forget", str(repo))
         self.assertEqual(forgotten.returncode, 0, forgotten.stderr)
@@ -216,6 +231,28 @@ class ReportTests(RunCadenceTestCase):
         again = self.due("--forget", str(repo))
         self.assertEqual(again.returncode, 1)
         self.assertIn("not tracked", again.stderr)
+
+    def test_outside_a_repository_lists_tracked_repositories_below_with_items_due(self):
+        first, second, outside = self.make_repo("code/first"), self.make_repo("code/group/second"), \
+            self.make_repo("elsewhere/app")
+        self.make_repo("code/untracked")
+        for repo in (first, second, outside):
+            run_cadence.add(str(repo))
+        self.write_log(*self.entries(), {"event": "run", "item": "audit-repo", "outcome": "completed",
+                                         "repo": str(first), "at": "2026-01-05T10:00:00+01:00"})
+        today = datetime.date.today()
+        later = (today + datetime.timedelta(days=20)).isoformat()
+        soon = self.due_json(cwd=self.root / "code", today="2026-01-10")
+        self.assertEqual((soon["view"], soon["checked"], soon["repositories"]), ("below", 2, []))
+        self.assertIn("0 of 2 tracked repositories with items due",
+                      self.due(cwd=self.root / "code", today="2026-01-10").stdout)
+
+        report = self.due_json(cwd=self.root / "code", today=later)
+        self.assertEqual([repo["path"] for repo in report["repositories"]], [str(first)])
+        self.assertEqual({row["item"] for row in report["repositories"][0]["items"]}, {"audit-repo"})
+        self.assertIn("1 of 2 tracked repositories with items due",
+                      self.due(cwd=self.root / "code", today=later).stdout)
+        self.assertNotIn("checked", self.due_json(cwd=first, today=later))
 
     def test_moved_repository_is_suggested_and_move_keeps_its_records(self):
         repo = self.make_repo("code/app")
@@ -320,8 +357,10 @@ class ReportTests(RunCadenceTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([(entry["item"], entry["repo"]) for entry in self.entries()],
                          [("skill doc-sync", str(repo))])
-        items = {item["item"]: item for item in self.due_json("--all")["repositories"][0]["items"]}
-        self.assertFalse(items["skill doc-sync"]["due"])
+        later = (datetime.date.today() + datetime.timedelta(days=90)).isoformat()
+        items = {item["item"]: item for item in self.due_json("--all", today=later)["repositories"][0]["items"]}
+        self.assertEqual(items["skill doc-sync"]["last_run"], datetime.date.today().isoformat())
+        self.assertIsNone(items["skill doc-sync"]["since"])
         self.assertTrue(items["skill repo-audit"]["due"])
 
     def test_skill_cadence_accepts_only_listed_repo_authored_skills(self):

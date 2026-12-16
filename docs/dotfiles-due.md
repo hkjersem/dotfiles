@@ -2,7 +2,9 @@
 
 `dotfiles-due` answers "what should I run here?". Inside a repository it lists
 the maintenance commands due for this Mac and for that repository, plus the due
-routines in the repository's roadmap. Elsewhere it lists only this Mac's items.
+routines in the repository's roadmap. Elsewhere, such as in `~/Developer`, it
+lists this Mac's items and the tracked repositories below the current folder
+that have items due.
 
 ```sh
 dotfiles-due                    # due items here
@@ -29,7 +31,7 @@ The intervals are set in the command registry, `scripts/lib/command_help.py`.
 | `clean-agents copilot-chats`, `codex-chats` | Mac | 30 days | Confirmed cleanup succeeded or nothing was selected, without `--project` or `--exclude-project` |
 | `audit-repo` | Repository | 30 days | Every check ran, without `--skip-security` or `--no-package-manager`. Findings do not stop it counting, nor does a Bun or Yarn project, whose security audit it cannot run |
 | `prune-branches` | Repository | 30 days | The repository had no failed check or deletion, without `--older-than` |
-| `wipe-clean` | Repository | 90 days | Run with `--older-than` from the repository root |
+| `wipe-clean` | Repository | 90 days | A confirmed run, or one with nothing to clean, from the repository root or a folder above it, with or without `--older-than` |
 
 Repo-authored skills listed in `agents/skills/cadence.txt` (`skill-name|scope|days`,
 with 1 to 3650 days) are items too, named `skill <name>`; today `doc-sync` every 30 days and
@@ -40,8 +42,11 @@ for a run the agent did not record. A malformed `cadence.txt` warns and leaves
 skills out.
 
 Dry runs, declined confirmations and failures never count. Items the Mac cannot
-run, such as `clean-docker` without Docker, are left out. An item that has never
-run is due.
+run, such as `clean-docker` without Docker, are left out. A Mac item that has
+never run is due. A repository item that has never run there is first due one
+interval after the repository was cloned or created on this Mac, judged by when
+its Git folder was created, so a new repository or worktree has nothing due
+straight away.
 
 ## Repositories
 
@@ -49,10 +54,15 @@ A repository is tracked once a repository command completes in it, or once it is
 added with `--add`; nothing scans for repositories. Before that, the default view
 lists the current repository's items as due and notes that it is not tracked
 yet. Runs in a linked worktree count for the main repository, except
-`wipe-clean`, which must run from the root of the main working tree. A
-submodule counts as its own repository; a repository made with
+`wipe-clean`, which counts for each main working tree it covered: run from a
+repository's root or from a folder above several repositories, it records each
+of them, but not linked worktrees. A submodule counts as its own repository; a repository made with
 `--separate-git-dir` is keyed by its Git folder, which is what
 `git worktree list` names as its main worktree.
+
+Outside a repository, the default view checks the tracked repositories below
+the current folder and lists those with items due, and the summary says how
+many of them it checked. Untracked repositories there are not listed.
 
 When a tracked path no longer exists, `dotfiles-due` suggests a `--move` to a
 known repository with the same first commit. `--move` refuses a destination that

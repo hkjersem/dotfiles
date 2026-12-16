@@ -57,19 +57,25 @@ source "$SCRIPT_DIR/lib/clean-targets.sh"
 source "$SCRIPT_DIR/package-manager/_update-lib.sh"
 $dry_run && out_dry_run
 
-# A run counts for the repository only with --older-than, from its main working tree root.
+# A confirmed or empty run counts for each repository whose main working tree root it covered.
 record_run() {
-    [[ -n "$older_than" ]] && ! $dry_run || return 0
-    [[ "$(git rev-parse --show-toplevel 2>/dev/null)" == "$(pwd -P)" ]] || return 0
-    [[ "$(git rev-parse --absolute-git-dir)" == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
-        || return 0
-    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record wipe-clean "$1" --repo . || true
+    ! $dry_run && [[ ${#repositories[@]} -gt 0 ]] || return 0
+    local repo top args=()
+    for repo in "${repositories[@]}"; do
+        top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || continue
+        [[ "$top" == "$(cd "$repo" && pwd -P)" ]] || continue
+        [[ "$(git -C "$repo" rev-parse --absolute-git-dir)" \
+            == "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ]] || continue
+        args+=(--repo "$repo")
+    done
+    [[ ${#args[@]} -gt 0 ]] || return 0
+    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record wipe-clean "$1" "${args[@]}" || true
 }
 
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/wipe-clean.XXXXXX")"
 trap 'rm -f -- "$temporary/submodules" "$temporary/targets" "$temporary/selected"; rmdir "$temporary"' EXIT
 
-prune_expr=(-type d -name .git)
+prune_expr=()
 submodule_paths=()
 if [[ -f .gitmodules ]]; then
     status=0
@@ -89,9 +95,11 @@ if [[ -f .gitmodules ]]; then
         escaped="${escaped//\?/\\?}"
         escaped="${escaped//\[/\\[}"
         escaped="${escaped//\]/\\]}"
-        prune_expr+=(-o -path "$escaped")
+        [[ ${#prune_expr[@]} -gt 0 ]] && prune_expr+=(-o)
+        prune_expr+=(-path "$escaped")
     done < "$temporary/submodules"
 fi
+[[ ${#prune_expr[@]} -gt 0 ]] && prune_expr=(\( "${prune_expr[@]}" \) -prune -o)
 
 dir_expr=()
 for target in "${CLEAN_DIR_TARGETS[@]}"; do
@@ -105,7 +113,8 @@ for target in "${CLEAN_FILE_TARGETS[@]}"; do
     file_expr+=(-name "$target")
 done
 
-if ! find . \( "${prune_expr[@]}" \) -prune -o \
+# .git entries are listed, not entered, so their repositories can be recorded.
+if ! find . \( -name .git -prune -print0 \) -o ${prune_expr[@]+"${prune_expr[@]}"} \
     \( \( -type d \( "${dir_expr[@]}" \) -prune \) \
     -o \( -type f \( "${file_expr[@]}" \) \) \) -print0 > "$temporary/targets"; then
     echo "Error: could not enumerate cleanup targets; nothing was deleted." >&2
@@ -113,7 +122,12 @@ if ! find . \( "${prune_expr[@]}" \) -prune -o \
 fi
 
 targets=()
+repositories=()
 while IFS= read -r -d '' target; do
+    if [[ "$target" == */.git ]]; then
+        repositories+=("${target%/.git}")
+        continue
+    fi
     contains_submodule=false
     if [[ ${#submodule_paths[@]} -gt 0 ]]; then
         for submodule_path in "${submodule_paths[@]}"; do

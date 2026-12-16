@@ -252,7 +252,7 @@ exec "{sys.executable}" "$@"
         self.assertIn("target was modified recently", result.stderr)
         self.assertFalse(self.selected_targets())
 
-    def test_wipe_records_a_run_only_with_age_from_the_repository_root(self):
+    def test_wipe_records_confirmed_runs_from_the_repository_root(self):
         self.mock_deletion()
         state = self.root / "state"
         self.env["DOTFILES_STATE_HOME"] = str(state)
@@ -267,28 +267,55 @@ exec "{sys.executable}" "$@"
             log = state / "runs.jsonl"
             return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-        for args, answers in ((("--older-than", "7d", "--dry-run"), "y\n"), ((), "y\n"),
-                              (("--older-than", "7d"), "n\n")):
+        for args, answers in ((("--older-than", "7d", "--dry-run"), "y\n"), (("--dry-run",), "y\n"),
+                              ((), "n\n"), (("--older-than", "7d"), "n\n")):
             with self.subTest(args=args, answers=answers):
                 result = self.run_script("wipe-clean.sh", *args, answers=answers)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(runs(), [])
         subfolder = subprocess.run(
-            ["/bin/bash", str(REPO / "scripts/wipe-clean.sh"), "--older-than", "7d"],
+            ["/bin/bash", str(REPO / "scripts/wipe-clean.sh")],
             cwd=self.source / "sub", env=self.env, input="y\n", text=True, capture_output=True, timeout=20)
         self.assertEqual(subfolder.returncode, 0, subfolder.stderr)
         self.assertIn("./dist", self.selected_targets())
         self.assertEqual(runs(), [])
 
-        result = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
+        result = self.run_script("wipe-clean.sh", answers="y\n")
         self.assertEqual(result.returncode, 0, result.stderr)
+        aged = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
+        self.assertEqual(aged.returncode, 0, aged.stderr)
         for path in ("build/file", "build", "sub/dist/file", "sub/dist"):
             os.utime(self.source / path, None)
         empty = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="y\n")
         self.assertEqual(empty.returncode, 0, empty.stderr)
         self.assertEqual([(run["item"], run["outcome"], run["repo"]) for run in runs()],
-                         [("wipe-clean", "completed", str(self.source.resolve())),
-                          ("wipe-clean", "empty", str(self.source.resolve()))])
+                         [("wipe-clean", "completed", str(self.source.resolve()))] * 2
+                         + [("wipe-clean", "empty", str(self.source.resolve()))])
+
+    def test_wipe_from_a_parent_folder_records_each_main_repository_below(self):
+        self.mock_deletion()
+        state = self.root / "state"
+        self.env["DOTFILES_STATE_HOME"] = str(state)
+        parent = self.root / "developer"
+        first, second, plain = parent / "first", parent / "group/second", parent / "plain"
+        for repo in (first, second):
+            for args in (("init", "-q", str(repo)), ("-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x")):
+                subprocess.run(["git", *args], env=self.env, check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(first), "worktree", "add", "-q", str(parent / "first-feature")],
+                       env=self.env, check=True, capture_output=True)
+        separate, separate_git = parent / "separate", self.root / "separate.git"
+        subprocess.run(["git", "init", "-q", "--separate-git-dir", str(separate_git), str(separate)],
+                       env=self.env, check=True, capture_output=True)
+        (first / "node_modules").mkdir()
+        (plain / "dist").mkdir(parents=True)
+        result = subprocess.run(["/bin/bash", str(REPO / "scripts/wipe-clean.sh")], cwd=parent, env=self.env,
+                                input="y\n", text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.selected_targets(), {"./first/node_modules", "./plain/dist"})
+        log = state / "runs.jsonl"
+        recorded = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(sorted((run["outcome"], run["repo"]) for run in recorded),
+                         sorted(("completed", str(path.resolve())) for path in (first, second, separate_git)))
 
     def test_wipe_records_nothing_from_a_linked_worktree(self):
         self.mock_deletion()

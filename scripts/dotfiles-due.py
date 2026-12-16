@@ -24,14 +24,17 @@ import roadmaps  # noqa: E402
 import run_cadence  # noqa: E402
 
 DETAILS = """Inside a repository, lists the due items for this Mac and for that repository,
-plus its roadmap's due routines; elsewhere, only this Mac's. --all lists every
-item for this Mac and every recorded repository with last run and next due
-dates, and due routines from ~/.config/dotfiles/roadmap-paths.
+plus its roadmap's due routines. Elsewhere, lists this Mac's items and the
+tracked repositories below the current folder that have items due. --all lists
+every item for this Mac and every recorded repository with last run and next
+due dates, and due routines from ~/.config/dotfiles/roadmap-paths.
 
 Commands record their own successful runs; dry runs, failures and declined
 confirmations do not count. A repository is recorded once something runs in
 it or it is added with --add; nothing scans for repositories. Runs in a linked
-worktree count for its main repository. State: ~/.local/state/dotfiles/runs.jsonl."""
+worktree count for its main repository. An item never run in a repository is
+first due one interval after the repository was cloned or created on this Mac.
+State: ~/.local/state/dotfiles/runs.jsonl."""
 
 
 def home_short(path: str) -> str:
@@ -48,16 +51,23 @@ def run_date(stamp: str) -> Optional[datetime.date]:
 
 def item_rows(scope: str, repo: Optional[str], latest: Dict, today: datetime.date) -> List[dict]:
     rows = []
+    exists = repo is not None and os.path.isdir(repo)
+    since = run_cadence.created(repo) if exists else None
     for name, (command, item) in run_cadence.items().items():
         if item.scope != scope:
             continue
+        reason = None
+        if item.requires and not shutil.which(item.requires):
+            reason = f"not on this Mac: {item.requires} not found"
         last = run_date(latest.get((name, repo), ""))
-        next_due = last + datetime.timedelta(days=item.days) if last else None
+        start = last or since
+        next_due = start + datetime.timedelta(days=item.days) if start else None
         rows.append({
             "item": name, "command": command, "target": item.target or None, "run": item.run,
-            "every_days": item.days, "applies": not item.requires or bool(shutil.which(item.requires)),
+            "every_days": item.days, "applies": reason is None, "reason": reason,
             "requires": item.requires or None,
             "last_run": last.isoformat() if last else None,
+            "since": since.isoformat() if since and not last else None,
             "next_due": next_due.isoformat() if next_due else None,
             "due": next_due is None or next_due <= today,
         })
@@ -68,26 +78,35 @@ def current_repository() -> Optional[str]:
     return run_cadence.repository(os.getcwd())
 
 
+def below(folder: str, recorded) -> List[str]:
+    """Recorded repositories that still exist inside `folder`."""
+    folder = os.path.join(os.path.realpath(folder), "")
+    return sorted(path for path in recorded if path.startswith(folder) and os.path.isdir(path))
+
+
 def build(args: argparse.Namespace, today: datetime.date) -> dict:
     entries, warnings = run_cadence.load()
     latest = run_cadence.last_runs(entries)
     recorded = run_cadence.repositories(entries)
     current = current_repository()
-    report = {"today": today.isoformat(), "view": "all" if args.all else "current",
+    view = "all" if args.all else "current" if current else "below"
+    report = {"today": today.isoformat(), "view": view,
               "machine": [row for row in item_rows("machine", None, latest, today)
                           if args.all or (row["applies"] and row["due"])],
               "repositories": [], "routines": [], "suggestions": [], "warnings": list(warnings)}
-    if args.all:
-        paths = sorted(recorded)
-    else:
-        paths = [current] if current else []
+    paths = sorted(recorded) if args.all else [current] if current else below(os.getcwd(), recorded)
     for path in paths:
         rows = item_rows("repo", path, latest, today)
+        if not args.all:
+            rows = [row for row in rows if row["applies"] and row["due"]]
+        if view == "below" and not rows:
+            continue
         report["repositories"].append({
             "path": path, "name": os.path.basename(path), "tracked": path in recorded,
-            "missing": not os.path.isdir(path), "current": path == current,
-            "items": rows if args.all else [row for row in rows if row["due"]],
+            "missing": not os.path.isdir(path), "current": path == current, "items": rows,
         })
+    if view == "below":
+        report["checked"] = len(paths)
     if current and current not in recorded:
         roots = run_cadence.root_commits(current)
         missing = [path for path, seen in recorded.items()
@@ -100,7 +119,7 @@ def build(args: argparse.Namespace, today: datetime.date) -> dict:
         listed = roadmaps.configured_entries() or []
         found = roadmaps.discover(listed, problems, notes)
     else:
-        found = roadmaps.repository_roadmaps(current, problems) if current else []
+        found = [roadmap for path in paths for roadmap in roadmaps.repository_roadmaps(path, problems)]
     routines, routine_problems = roadmaps.due_routines(found, today)
     report["routines"] = routines
     report["warnings"].extend(problems + routine_problems)
@@ -108,10 +127,13 @@ def build(args: argparse.Namespace, today: datetime.date) -> dict:
 
 
 def due_text(row: dict, today: datetime.date) -> str:
-    if not row["last_run"]:
+    if not row["next_due"]:
         return "never run"
     due = datetime.date.fromisoformat(row["next_due"])
     days = (due - today).days
+    if not row["last_run"]:
+        return (f"never run, due since {row['next_due']}" if days <= 0
+                else f"never run, first due {row['next_due']}")
     when = ("overdue since " + row["next_due"] if days < 0 else "due today" if days == 0
             else f"next due {row['next_due']}")
     return f"last run {row['last_run']}, {when}"
@@ -121,7 +143,7 @@ def print_items(rows: List[dict], today: datetime.date) -> None:
     width = max(len(row["item"]) for row in rows)
     for row in rows:
         if not row["applies"]:
-            kind, detail = "info", f"not on this Mac: {row['requires']} not found"
+            kind, detail = "info", row["reason"]
         else:
             kind, detail = ("warn" if row["due"] else "ok"), due_text(row, today)
         print(f"  {output.mark(kind)} {row['item']:<{width}}  {detail}")
@@ -137,6 +159,12 @@ def print_report(report: dict, today: datetime.date) -> None:
         print_items(report["machine"], today)
     else:
         print(f"  {output.mark('ok')} Nothing due")
+    if report["view"] == "below":
+        checked, listed = report["checked"], len(report["repositories"])
+        if checked:
+            output.section("Repositories below here")
+            print(f"  {output.mark('warn' if listed else 'ok')} {listed} of {checked} tracked "
+                  f"repositor{'y' if checked == 1 else 'ies'} with items due")
     for repo in report["repositories"]:
         output.section(f"{repo['name']}  {home_short(repo['path'])}")
         if repo["missing"]:
@@ -230,7 +258,8 @@ def manage(args: argparse.Namespace) -> int:
                 return 0
             if run_cadence.add(main_tree) is None:
                 return 1
-            print(f"  {output.mark('ok')} Tracking {home_short(main_tree)}; its repository items are due.")
+            print(f"  {output.mark('ok')} Tracking {home_short(main_tree)}; items never run here are first "
+                  "due one interval after it was cloned or created.")
             return 0
         if args.forget:
             path = recorded_path(args.forget, recorded)

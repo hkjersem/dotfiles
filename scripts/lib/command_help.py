@@ -167,7 +167,7 @@ COMMANDS = (
     Command("wipe-clean", "cleanup", "Remove build artifacts and dependency folders",
             "Deletes after confirmation. Preview the paths first; --older-than limits by age.",
             ("wipe-clean --dry-run", "wipe-clean --older-than 30d"), True,
-            cadence=(Cadence("repo", 90, "wipe-clean --older-than <age>, from the repository root"),)),
+            cadence=(Cadence("repo", 90, "wipe-clean, from the repository root or a folder above it"),)),
     Command("wipe", "cleanup", "Delete nested files or folders matching a name",
             "Deletes immediately without confirmation; skips node_modules and .git.",
             ("wipe --help", "wipe '*.log' --file"), True),

@@ -70,7 +70,7 @@ with `--help`, and zsh completes them: type `pmu --` and press Tab. Flags a
 command does not accept turn red as you type.
 
 `dotfiles-update`, `clean-caches`, `clean-docker`, `clean-agents`,
-`audit-repo`, `prune-branches` and `wipe-clean --older-than` record their
+`audit-repo`, `prune-branches` and `wipe-clean` record their
 successful runs in `~/.local/state/dotfiles/runs.jsonl`; dry runs, declined
 confirmations and failures do not count. `dotfiles-due` uses these records to
 show what is due, with `--json` for agents and `--agenda` to add the `roadmaps`

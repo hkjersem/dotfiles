@@ -111,22 +111,40 @@ def git(path: str, *args: str, git_dir: bool = False) -> Optional[str]:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def common_dir(path: str) -> Optional[str]:
+    """The shared Git directory of the repository containing `path`, which may also be a Git directory."""
+    # Git directories are read with --git-dir, which safe.bareRepository=explicit allows.
+    git_dir = os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
+    common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", git_dir=git_dir)
+    return os.path.realpath(common) if common else None
+
+
 def repository(path: str) -> Optional[str]:
     """The main working tree of the repository containing `path`, which may also be its Git directory.
 
     A Git directory not named .git keys by its core.worktree (submodules), otherwise by itself, as
     `git worktree list` does for bare and --separate-git-dir repositories.
     """
-    # Git directories are read with --git-dir, which safe.bareRepository=explicit allows.
-    git_dir = os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
-    common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", git_dir=git_dir)
+    common = common_dir(path)
     if not common:
         return None
-    common = os.path.realpath(common)
     if os.path.basename(common) == ".git":
         return os.path.dirname(common)
     tree = git(common, "config", "core.worktree", git_dir=True)
     return os.path.realpath(os.path.join(common, tree)) if tree else common
+
+
+def created(repo: str) -> Optional[datetime.date]:
+    """When the repository's Git directory was created on this Mac, by clone or init; None if unknown.
+
+    Items that never ran in a repository count their first interval from this date.
+    """
+    common = common_dir(repo) if os.path.isdir(repo) else None
+    try:
+        birth = os.stat(common).st_birthtime if common else None
+    except (OSError, AttributeError):
+        return None
+    return datetime.datetime.fromtimestamp(birth).date() if birth else None
 
 
 def root_commits(path: str) -> List[str]:
@@ -316,10 +334,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     record_parser = commands.add_parser("record", help="record one item's outcome")
     record_parser.add_argument("item", choices=sorted(items()))
     record_parser.add_argument("outcome", choices=OUTCOMES)
-    record_parser.add_argument("--repo", metavar="PATH", help="repository path for repo-scoped items")
+    record_parser.add_argument("--repo", metavar="PATH", action="append",
+                               help="repository path for repo-scoped items; repeat to record several")
     args = parser.parse_args(argv)
     try:
-        record(args.item, args.outcome, args.repo)
+        for repo in args.repo or [None]:
+            record(args.item, args.outcome, repo)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
