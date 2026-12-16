@@ -25,6 +25,9 @@ every descendant's modification time are older than that threshold
 metadata aborts cleanup, and selected ages are rechecked after confirmation.
 This needs additional metadata scans. Age does not prove a target is unused;
 stop builds and other writers first, since the scan and deletion are not atomic.
+It cleans the current directory, or the path you give. Without a path it
+refuses to run from `/` or the home folder, which would search everything
+below; give the path, such as `wipe-clean ~`, to confirm.
 The shared artifact list includes Python's `.pytest_cache`, also excluded by
 `copy-clean` and `files --clean`.
 `copy-clean` copies a project without the same generated artifacts, using

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # prune-branches.sh — remove local branches whose remote branch was deleted,
-# together with their clean linked worktrees, after confirmation.
+# or, in repositories without a remote, that are merged into the local default
+# branch, together with their clean linked worktrees, after confirmation.
 #
 # Usage: prune-branches [--dry-run | --yes] [--include-merged] [--no-fetch] [--depth N] [path]
 
@@ -25,13 +26,21 @@ Finds local branches whose upstream branch was deleted on its remote and
 deletes them once their commits are confirmed on a remote (pull request head,
 merged, rebased, or squash-merged). Clean linked worktrees for those branches
 are removed first, wherever they are on disk. Branches that were never pushed
-and repositories without a remote are never changed.
+are never changed.
+
+In a repository without a remote, a branch counts as merged when its tip is in
+the local default branch (init.defaultBranch, main or master), which may have
+newer commits. Those branches are listed, and deleted only with
+--include-merged. Branches that never had commits of their own, such as a
+worktree branch you just created, are kept.
 
 Shows a plan and asks [y/N] before deleting. --dry-run shows the plan only.
 Fetching (git fetch --prune) still updates remote-tracking refs unless --no-fetch is given.
 
 path defaults to the current directory. Inside a repository or worktree, only
 that repository is checked; otherwise repositories are found recursively.
+Without a path, it refuses to search from / or the home folder; give the path
+to confirm.
 
 Options:
   -n, --dry-run    Show the plan without prompting or deleting
@@ -39,8 +48,10 @@ Options:
   --include-merged Also delete local branches already merged into the remote's
                    default branch, keeping their remote branch; also include
                    branches tracking a local branch when their commits are
-                   confirmed on a remote (including pull request heads)
-  --include-detached Also remove clean detached linked worktrees with remotely confirmed commits
+                   confirmed on a remote (including pull request heads), and
+                   merged branches in repositories without a remote
+  --include-detached Also remove clean detached linked worktrees whose commit is
+                   confirmed on a remote, or in the local default branch
   --older-than AGE Retain recent tips/worktrees (e.g. 24h, 7d); includes descendants outside .git
   --no-fetch       Use existing remote-tracking refs (requires --dry-run)
   --depth N        Directory depth to search for repositories (default: 4)
@@ -110,6 +121,8 @@ if $AUTO_YES && $DRY_RUN; then
   echo "--yes cannot be combined with --dry-run" >&2
   exit 1
 fi
+EXPLICIT_TARGET=false
+[[ -n "$TARGET" ]] && EXPLICIT_TARGET=true
 TARGET=${TARGET:-$PWD}
 [[ -d "$TARGET" ]] || { echo "Not a directory: $TARGET" >&2; exit 1; }
 TARGET=$(cd "$TARGET" && pwd -P) || exit 1
@@ -140,6 +153,10 @@ add_repo() {
 if git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then
   add_repo "$TARGET"
 else
+  if ! $EXPLICIT_TARGET && [[ "$TARGET" == / || ( -n "${HOME:-}" && "$TARGET" == "$(cd "$HOME" 2>/dev/null && pwd -P)" ) ]]; then
+    echo "Error: prune-branches would search everything below $TARGET. Run it from a projects folder, or give the path to confirm." >&2
+    exit 1
+  fi
   prune_expr=()
   for name in "${CLEAN_DIR_TARGETS[@]}"; do
     [[ ${#prune_expr[@]} -gt 0 ]] && prune_expr+=(-o)
@@ -183,7 +200,7 @@ for i in "${!REPOS[@]}"; do
       cp "$SB_GIT_DIR/$SB_SNAPSHOT_FILE" "$TMP/$i.snapshot"
     fi
   else
-    STATUS+=(no-remote)
+    STATUS+=(local)
   fi
 done
 
@@ -201,12 +218,16 @@ if $FETCH; then
 fi
 
 for i in "${!REPOS[@]}"; do
-  [[ "${STATUS[$i]}" == ok ]] || continue
   SB_GIT_DIR=${REPOS[$i]}
   SB_TMP=$TMP/scratch
-  request_heads=""
-  $FETCH && request_heads=$TMP/$i.requests
-  sb_classify "$TMP/$i.snapshot" "$TMP/$i.failed" "$request_heads" > "$TMP/$i.plan"
+  if [[ "${STATUS[$i]}" == local ]]; then
+    sb_classify_local > "$TMP/$i.plan"
+    printf '%s\n' "$SB_LOCAL_DEFAULT" > "$TMP/$i.default"
+  else
+    request_heads=""
+    $FETCH && request_heads=$TMP/$i.requests
+    sb_classify "$TMP/$i.snapshot" "$TMP/$i.failed" "$request_heads" > "$TMP/$i.plan"
+  fi
   # The classifier reads branches and worktrees quietly; a failed read must not pass as a clean repository.
   if heads=$(sb_git for-each-ref --format=x refs/heads 2> "$TMP/$i.read-errors") &&
      sb_git worktree list --porcelain > /dev/null 2>> "$TMP/$i.read-errors"; then
@@ -220,7 +241,7 @@ done
 # ── Report ────────────────────────────────────────────────────────────────────
 
 N_DELETE=0; N_DELETE_WT=0; N_DETACHED=0; N_BLOCKED=0; N_REVIEW=0; N_UNVERIFIED=0; N_HINT=0; N_RECENT=0; N_UNPUSHED_WT=0
-N_CLEAN=0; N_FETCH_FAILED=0; N_READ_FAILED=0; NO_REMOTE=()
+N_CLEAN=0; N_FETCH_FAILED=0; N_READ_FAILED=0; N_LOCAL=0
 
 print_kind() {
   local file=$1 kind=$2 icon=$3 k name sha detail wt
@@ -245,10 +266,7 @@ count_kind() { awk -F "$SB_SEP" -v k="$2" '$1 == k { n++ } END { print n + 0 }' 
 
 for i in "${!REPOS[@]}"; do
   name=$(repo_name "${REPOS[$i]}")
-  if [[ "${STATUS[$i]}" != ok ]]; then
-    NO_REMOTE+=("$name")
-    continue
-  fi
+  [[ "${STATUS[$i]}" == local ]] && N_LOCAL=$((N_LOCAL + 1))
   plan=$TMP/$i.plan
   if [[ -e "$TMP/$i.read-failed" ]]; then
     N_READ_FAILED=$((N_READ_FAILED + 1))
@@ -269,7 +287,11 @@ for i in "${!REPOS[@]}"; do
     N_CLEAN=$((N_CLEAN + 1))
     continue
   fi
-  out_section "$name"
+  if [[ "${STATUS[$i]}" == local ]]; then
+    out_section "$name ${DIM}(no remote)${RESET}"
+  else
+    out_section "$name"
+  fi
   if [[ -n "$failed" ]]; then
     N_FETCH_FAILED=$((N_FETCH_FAILED + 1))
     echo "  $OUT_FAIL Fetch failed for: ${failed% } — branches tracking it were left alone"
@@ -291,8 +313,9 @@ for i in "${!REPOS[@]}"; do
 done
 
 out_section "Summary"
-N_WITH_REMOTE=$(( ${#REPOS[@]} - ${#NO_REMOTE[@]} ))
-out_row "$OUT_INFO" "Checked" "$N_CHECKED local branch(es) in $N_WITH_REMOTE repositor$( [[ "$N_WITH_REMOTE" -eq 1 ]] && echo y || echo ies) with a remote"
+detail="$N_CHECKED local branch(es) in ${#REPOS[@]} repositor$( [[ ${#REPOS[@]} -eq 1 ]] && echo y || echo ies)"
+[[ "$N_LOCAL" -gt 0 ]] && detail+=", $N_LOCAL without a remote"
+out_row "$OUT_INFO" "Checked" "$detail"
 if [[ "$N_DELETE" -gt 0 ]]; then
   detail="$N_DELETE branch(es)"
   [[ "$N_DELETE_WT" -gt 0 ]] && detail+=", $N_DELETE_WT with a worktree"
@@ -306,12 +329,6 @@ fi
 [[ "$N_RECENT" -gt 0 ]] && out_row "$OUT_INFO" "Not reported" "$N_RECENT unpushed branch(es) ${DIM}(lower --stale-after to list)${RESET}"
 [[ "$N_UNPUSHED_WT" -gt 0 ]] && out_row "$OUT_INFO" "Not reported" "$N_UNPUSHED_WT detached worktree(s) with unpushed commits ${DIM}(--include-detached lists)${RESET}"
 [[ "$N_CLEAN" -gt 0 ]] && out_row "$OUT_OK" "Nothing to report" "$N_CLEAN repositor$( [[ "$N_CLEAN" -eq 1 ]] && echo y || echo ies)"
-if [[ ${#NO_REMOTE[@]} -gt 0 ]]; then
-  list="${NO_REMOTE[0]}"
-  for ((j = 1; j < ${#NO_REMOTE[@]} && j < 5; j++)); do list+=", ${NO_REMOTE[$j]}"; done
-  [[ ${#NO_REMOTE[@]} -gt 5 ]] && list+=" (+$((${#NO_REMOTE[@]} - 5)) more)"
-  out_row "${DIM}–${RESET}" "No remote (skipped)" "${#NO_REMOTE[@]}: $list"
-fi
 [[ "$N_FETCH_FAILED" -gt 0 ]] && out_row "$OUT_FAIL" "Fetch failed" "$N_FETCH_FAILED repositor$( [[ "$N_FETCH_FAILED" -eq 1 ]] && echo y || echo ies)"
 
 [[ "$N_READ_FAILED" -gt 0 ]] && out_row "$OUT_FAIL" "Read failed" "$N_READ_FAILED repositor$( [[ "$N_READ_FAILED" -eq 1 ]] && echo y || echo ies)"
@@ -324,7 +341,7 @@ record_runs() {
   local i
   { $DRY_RUN || [[ -n "${SB_OLDER_THAN:-}" ]]; } && return 0
   for i in "${!REPOS[@]}"; do
-    [[ "${STATUS[$i]}" == ok && ! -s "$TMP/$i.failed" && ! -e "$TMP/$i.apply-failed" && ! -e "$TMP/$i.read-failed" ]] || continue
+    [[ ! -s "$TMP/$i.failed" && ! -e "$TMP/$i.apply-failed" && ! -e "$TMP/$i.read-failed" ]] || continue
     python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record prune-branches "$1" --repo "${REPOS[$i]}" || true
   done
 }
@@ -334,7 +351,7 @@ if [[ $((N_DELETE + N_DETACHED)) -eq 0 ]]; then
   if [[ "$SB_INCLUDE_MERGED" == true ]]; then
     out_note "Nothing to delete."
   else
-    out_note "Nothing to delete. ${DIM}Only branches with a deleted remote branch are pruned; see --include-merged.${RESET}"
+    out_note "Nothing to delete. ${DIM}Without --include-merged, only branches with a deleted remote branch are pruned.${RESET}"
   fi
   record_runs empty
   exit "$STATUS_CODE"
@@ -350,8 +367,21 @@ confirm_apply "$prompt?" "$AUTO_YES" false || exit "$STATUS_CODE"
 
 DELETED=0; REMOVED_WT=0; FAILED=0
 for i in "${!REPOS[@]}"; do
-  [[ "${STATUS[$i]}" == ok && -s "$TMP/$i.plan" ]] || continue
+  awk -F "$SB_SEP" '$1 == "delete" || $1 == "delete-worktree" { found = 1 } END { exit !found }' \
+    "$TMP/$i.plan" 2>/dev/null || continue
   SB_GIT_DIR=${REPOS[$i]}
+  # shellcheck disable=SC2034  # read by lib/stale-branches.sh
+  SB_LOCAL_DEFAULT=""
+  if [[ "${STATUS[$i]}" == local ]]; then
+    # shellcheck disable=SC2034  # read by lib/stale-branches.sh
+    SB_LOCAL_DEFAULT=$(sb_local_default) || SB_LOCAL_DEFAULT=""
+    if [[ -z "$SB_LOCAL_DEFAULT" || "$SB_LOCAL_DEFAULT" != "$(cat "$TMP/$i.default")" ]]; then
+      : > "$TMP/$i.apply-failed"
+      FAILED=$((FAILED + 1))
+      printf '  %s %s: the local default branch changed since planning — nothing deleted\n' "$OUT_FAIL" "$(repo_name "${REPOS[$i]}")"
+      continue
+    fi
+  fi
   # shellcheck disable=SC2034  # read by lib/stale-branches.sh
   SB_TMP=$TMP/scratch
   name=$(repo_name "${REPOS[$i]}")

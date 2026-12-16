@@ -32,10 +32,30 @@ deleted.
 
 Anything else is listed for review, including branches that were pushed but
 then deleted on the remote without being merged, since your copy may be the
-last one. Branches that were never pushed, repositories without a remote,
-protected names (`main`, `master`, `develop`, `trunk`, and each remote's
-default branch), and branches on remotes that could not be fetched are never
-deleted.
+last one. Branches that were never pushed, protected names (`main`, `master`,
+`develop`, `trunk`, and each remote's default branch), and branches on remotes
+that could not be fetched are never deleted.
+
+## Repositories without a remote
+
+A repository without a remote is checked against its local default branch:
+`init.defaultBranch`, `main` or `master`, whichever exists first. A branch is
+merged when its tip is already in that branch, through a merge or because the
+histories are the same; the default branch may have newer commits. Merged
+branches are listed as looking stale, and `--include-merged` deletes them,
+removing their clean linked worktrees first with the same safeguards as
+below. Whether the branch is still merged is rechecked before deletion.
+Squash and rebase merges are not detected without a remote.
+
+A branch whose reflog shows no commit, merge, cherry-pick or revert made on it
+is kept, so a worktree branch you just created is never mistaken for a merged
+one. It is counted as `Not reported`, or listed once it is older than
+`--stale-after`. A merged branch whose reflog is gone, or whose reflog holds
+commits that are not in the default branch, such as work undone with
+`git reset`, is listed, never deleted: deleting the branch deletes its reflog.
+Unmerged branches are treated like never-pushed ones. Without a default
+branch, nothing is deleted. `--include-detached` removes clean
+detached worktrees whose commit is in the default branch.
 
 ## Worktrees
 
@@ -107,6 +127,7 @@ Detached removals are logged there as `worktree:<path>`, with their HEAD
 commit. Recreate one with `git worktree add --detach <path> <commit>`;
 ignored generated output is not backed up.
 
-A run without `--dry-run` or `--older-than` records each repository that had
-no failed fetch, read or deletion in the `dotfiles-due` run log, keyed to its main
-working tree; see [dotfiles-due](dotfiles-due.md).
+A run without `--dry-run` or `--older-than` records each repository, with or
+without a remote, that had no failed fetch, read or deletion in the
+`dotfiles-due` run log, keyed to its main working tree; see
+[dotfiles-due](dotfiles-due.md).

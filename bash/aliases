@@ -226,8 +226,8 @@ audit-repo() { bash "$HOME/.dotfiles/scripts/audit-repo.sh" "$@"; }
 # Usage: prune-branches [--dry-run | --yes] [--no-fetch] [--depth N] [path]
 prune-branches() { bash "$HOME/.dotfiles/scripts/prune-branches.sh" "$@"; }
 
-# Delete all known build artifacts and dependency folders from the current directory.
-# Usage: wipe-clean
+# Delete all known build artifacts and dependency folders from a directory.
+# Usage: wipe-clean [--dry-run] [--sort path|size] [--older-than AGE] [path]
 wipe-clean() { bash "$HOME/.dotfiles/scripts/wipe-clean.sh" "$@"; }
 
 # Clone-copy the current directory without known build artifacts.

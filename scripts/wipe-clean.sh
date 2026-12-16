@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 #
-# Delete all known build artifacts and dependency folders from the current directory.
-# Usage: wipe-clean
+# Delete all known build artifacts and dependency folders from a directory.
+# Usage: wipe-clean [options] [path]
 
 set -euo pipefail
 
 show_help() {
     python3 "$(dirname "${BASH_SOURCE[0]}")/dotfiles-help.py" --render-help wipe-clean <<'EOF'
-Usage: wipe-clean [--dry-run] [--sort path|size] [--older-than AGE]
+Usage: wipe-clean [--dry-run] [--sort path|size] [--older-than AGE] [path]
 
 {summary}
 
 Previews allocated sizes. Git directories and submodules are left alone.
+
+path defaults to the current directory. Without a path, it refuses to run from
+/ or the home folder, which would search everything below; give the path to
+confirm.
 
 Options:
   -n, --dry-run  Show the cleanup plan without prompting or deleting
@@ -29,6 +33,7 @@ done
 sort_order=path
 dry_run=false
 older_than=""
+folder=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run|-n) dry_run=true; shift ;;
@@ -46,9 +51,26 @@ while [[ $# -gt 0 ]]; do
             fi
             older_than=$2
             shift 2 ;;
-        *) echo "Error: unknown argument: $1" >&2; exit 2 ;;
+        -*) echo "Error: unknown argument: $1" >&2; exit 2 ;;
+        *)
+            if [[ -n "$folder" ]]; then
+                echo "Error: only one path may be given." >&2
+                exit 2
+            fi
+            folder=$1
+            shift ;;
     esac
 done
+
+if [[ -n "$folder" ]]; then
+    cd -- "$folder" 2>/dev/null || { echo "Error: not a directory: $folder" >&2; exit 2; }
+else
+    here=$(pwd -P)
+    if [[ "$here" == / || ( -n "${HOME:-}" && "$here" == "$(cd "$HOME" 2>/dev/null && pwd -P)" ) ]]; then
+        echo "Error: wipe-clean would search everything below $here. Run it from a projects folder, or give the path to confirm." >&2
+        exit 2
+    fi
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/clean-targets.sh

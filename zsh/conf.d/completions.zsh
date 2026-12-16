@@ -264,7 +264,8 @@ _dotfiles_wipe_clean() {
     '(-h --help)'{-h,--help}'[Show help]' \
     '(-n --dry-run)'{-n,--dry-run}'[Preview without prompting or deleting]' \
     '--sort[Preview order]:order:(path size)' \
-    '--older-than[No modification within this age, including descendants]:age:_dotfiles_age'
+    '--older-than[No modification within this age, including descendants]:age:_dotfiles_age' \
+    '1:folder:_files -/'
 }
 compdef _dotfiles_wipe_clean wipe-clean
 

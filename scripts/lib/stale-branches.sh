@@ -4,8 +4,9 @@
 # audit-repo.sh. Bash 3.2 compatible; requires clean-targets.sh.
 #
 # Callers set SB_GIT_DIR (absolute common Git directory) and SB_TMP (scratch
-# directory), then call sb_classify. Records are written to stdout, one per
-# line, with fields separated by $SB_SEP:
+# directory), then call sb_classify, or sb_classify_local for a repository
+# without a remote. Records are written to stdout, one per line, with fields
+# separated by $SB_SEP:
 #   kind  branch-or-path  commit  detail  worktree
 # Kinds: delete, delete-worktree, review, blocked, unverified, hint, recent and unpushed-detached (counted, not listed).
 
@@ -462,11 +463,44 @@ sb_safe_evidence() {
   return 1
 }
 
+# Records a branch that qualifies for deletion as delete, or as blocked when it
+# is checked out, busy, or its worktree or age keeps it. $4 is its worktree index.
+sb_record_deletable() {
+  local branch=$1 sha=$2 evidence=$3 wt=$4 wt_path=$5 busy dirt
+  if busy=$(sb_busy_for_branch "$branch"); then
+    sb_record blocked "$branch" "$sha" "$evidence; $busy" "$wt_path"
+    return 0
+  fi
+  if [[ -n "$wt" ]]; then
+    if [[ "$wt" -eq 0 || "$wt_path" == "$SB_INVOKING_TOP" ]]; then
+      sb_record blocked "$branch" "$sha" "$evidence; checked out — switch branch to delete" "$wt_path"
+      return 0
+    fi
+    case "${SB_WT_FLAGS[$wt]}" in
+      *" locked "*) sb_record blocked "$branch" "$sha" "$evidence; worktree is locked" "$wt_path"; return 0 ;;
+      *" prunable "*)
+        sb_record blocked "$branch" "$sha" "$evidence; worktree directory is missing (git worktree prune)" "$wt_path"
+        return 0 ;;
+    esac
+    dirt=$(sb_worktree_dirt "$wt_path" "$branch")
+    if [[ -n "$dirt" ]]; then
+      sb_record blocked "$branch" "$sha" "$evidence; worktree has $dirt" "$wt_path"
+      return 0
+    fi
+  fi
+  dirt=$(sb_age_reason "$sha" "$wt_path")
+  if [[ -n "$dirt" ]]; then
+    sb_record blocked "$branch" "$sha" "$dirt" "$wt_path"
+  else
+    sb_record delete "$branch" "$sha" "$evidence" "$wt_path"
+  fi
+}
+
 # Classifies local branches and linked worktrees. Arguments: snapshot file,
 # failed-remotes file and request-heads file (any may be empty or missing).
 sb_classify() {
   local snapshot_file=${1:-} failed_file=${2:-} request_file=${3:-} now remote ref i detail
-  local branch sha upstream track remotename remoteref date evidence wt wt_path dirt unique default_ref busy
+  local branch sha upstream track remotename remoteref date evidence wt wt_path dirt unique default_ref
   local state ahead behind local_tracking default_remote
   now=$(date +%s)
   sb_load_worktrees
@@ -585,33 +619,7 @@ sb_classify() {
       fi
     fi
 
-    if busy=$(sb_busy_for_branch "$branch"); then
-      sb_record blocked "$branch" "$sha" "$evidence; $busy" "$wt_path"
-      continue
-    fi
-    if [[ -n "$wt" ]]; then
-      if [[ "$wt" -eq 0 || "$wt_path" == "$SB_INVOKING_TOP" ]]; then
-        sb_record blocked "$branch" "$sha" "$evidence; checked out — switch branch to delete" "$wt_path"
-        continue
-      fi
-      case "${SB_WT_FLAGS[$wt]}" in
-        *" locked "*) sb_record blocked "$branch" "$sha" "$evidence; worktree is locked" "$wt_path"; continue ;;
-        *" prunable "*)
-          sb_record blocked "$branch" "$sha" "$evidence; worktree directory is missing (git worktree prune)" "$wt_path"
-          continue ;;
-      esac
-      dirt=$(sb_worktree_dirt "$wt_path" "$branch")
-      if [[ -n "$dirt" ]]; then
-        sb_record blocked "$branch" "$sha" "$evidence; worktree has $dirt" "$wt_path"
-        continue
-      fi
-    fi
-    detail=$(sb_age_reason "$sha" "$wt_path")
-    if [[ -n "$detail" ]]; then
-      sb_record blocked "$branch" "$sha" "$detail" "$wt_path"
-    else
-      sb_record delete "$branch" "$sha" "$evidence" "$wt_path"
-    fi
+    sb_record_deletable "$branch" "$sha" "$evidence" "$wt" "$wt_path"
   done < <(sb_git for-each-ref --format='%(refname:lstrip=2)%1f%(objectname)%1f%(upstream)%1f%(upstream:track,nobracket)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(committerdate:unix)' refs/heads 2>/dev/null)
 
   # Detached worktrees remain report-only unless explicitly included.
@@ -656,13 +664,161 @@ sb_classify() {
   done
 }
 
+# Prints the local default branch of a repository without a remote:
+# init.defaultBranch, main or master, whichever exists first.
+sb_local_default() {
+  local name
+  for name in "$(sb_git config --get init.defaultBranch 2>/dev/null)" main master; do
+    [[ -n "$name" ]] && sb_git rev-parse -q --verify "refs/heads/$name^{commit}" >/dev/null 2>&1 \
+      && { printf '%s\n' "$name"; return 0; }
+  done
+  return 1
+}
+
+# Succeeds when a branch's reflog shows a commit, merge, cherry-pick or revert
+# made on it; a branch only ever created or moved has no commits of its own.
+# Returns 2 when the reflog is empty or unreadable.
+sb_had_own_commits() {
+  local log
+  log=$(sb_git reflog show --format=%gs "refs/heads/$1" 2>/dev/null) || return 2
+  [[ -n "$log" ]] || return 2
+  printf '%s\n' "$log" | grep -Eq '^(commit|cherry-pick|revert)|^(merge|pull)[^:]*: Merge made'
+}
+
+# Prints the age in days of a branch's oldest reflog entry, or nothing.
+sb_branch_age_days() {
+  local stamp
+  stamp=$(sb_git reflog show --date=unix --format=%gd "refs/heads/$1" 2>/dev/null | tail -1)
+  stamp=${stamp##*@\{}; stamp=${stamp%\}}
+  [[ "$stamp" =~ ^[0-9]+$ ]] && printf '%s\n' $(( ($(date +%s) - stamp) / 86400 ))
+}
+
+# Prints how many commits in a branch's reflog are not in local branch $2;
+# deleting the branch deletes its reflog, which may be their only reference.
+sb_reflog_outside() {
+  local oids
+  oids=$(sb_git reflog show --format=%H "refs/heads/$1" 2>/dev/null) || { printf '?\n'; return 0; }
+  [[ -n "$oids" ]] || { printf '0\n'; return 0; }
+  # Object IDs never contain whitespace, so word splitting is safe here.
+  # shellcheck disable=SC2046
+  sb_git rev-list --count $(printf '%s\n' "$oids" | sort -u) --not "refs/heads/$2" 2>/dev/null || printf '?\n'
+}
+
+# Classifies branches and linked worktrees in a repository without a remote.
+# A branch is merged when its tip is in the local default branch, which may
+# have newer commits. Branches that never had commits of their own, such as a
+# worktree branch that was just created, are kept.
+sb_classify_local() {
+  local now branch sha date wt wt_path dirt detail days own lost i
+  now=$(date +%s)
+  sb_load_worktrees
+  SB_LOCAL_DEFAULT=$(sb_local_default) || SB_LOCAL_DEFAULT=""
+  SB_DEFAULT_NAMES=" $SB_LOCAL_DEFAULT"
+
+  while IFS="$SB_SEP" read -r branch sha date; do
+    sb_is_protected "$branch" && continue
+    wt=$(sb_worktree_for_branch "$branch") || wt=""
+    wt_path=""
+    [[ -n "$wt" ]] && wt_path=${SB_WT_PATH[$wt]}
+
+    if [[ -z "$SB_LOCAL_DEFAULT" ]] \
+        || ! sb_git merge-base --is-ancestor "$sha" "refs/heads/$SB_LOCAL_DEFAULT" 2>/dev/null; then
+      if [[ -n "$date" && $((now - date)) -ge "$SB_STALE_SECONDS" ]]; then
+        detail="not merged into ${SB_LOCAL_DEFAULT:-a default branch}, last commit $(( (now - date) / 86400 )) days ago"
+        sb_record hint "$branch" "$sha" "$detail" "$wt_path"
+      else
+        sb_record recent "$branch" "$sha" "not merged, newer than --stale-after" "$wt_path"
+      fi
+      continue
+    fi
+
+    sb_had_own_commits "$branch"
+    own=$?
+    if [[ "$own" -eq 2 ]]; then
+      sb_record hint "$branch" "$sha" \
+        "in $SB_LOCAL_DEFAULT, but its reflog is gone, so it may never have had commits of its own" "$wt_path"
+      continue
+    fi
+    if [[ "$own" -ne 0 ]]; then
+      days=$(sb_branch_age_days "$branch")
+      if [[ -n "$days" && $((days * 86400)) -ge "$SB_STALE_SECONDS" ]]; then
+        sb_record hint "$branch" "$sha" "no commits of its own, created $days days ago" "$wt_path"
+      else
+        sb_record recent "$branch" "$sha" "no commits of its own yet" "$wt_path"
+      fi
+      continue
+    fi
+
+    lost=$(sb_reflog_outside "$branch" "$SB_LOCAL_DEFAULT")
+    if [[ "$lost" != 0 ]]; then
+      sb_record hint "$branch" "$sha" \
+        "kept: merged into $SB_LOCAL_DEFAULT, but its reflog holds $lost commit(s) not in it" "$wt_path"
+      continue
+    fi
+    if [[ "$SB_INCLUDE_MERGED" != true ]]; then
+      sb_record hint "$branch" "$sha" "merged into $SB_LOCAL_DEFAULT (prune with --include-merged)" "$wt_path"
+      continue
+    fi
+    detail="merged into $SB_LOCAL_DEFAULT"
+    sb_record_deletable "$branch" "$sha" "$detail" "$wt" "$wt_path"
+  done < <(sb_git for-each-ref --format='%(refname:lstrip=2)%1f%(objectname)%1f%(committerdate:unix)' refs/heads 2>/dev/null)
+
+  for ((i = 1; i < ${#SB_WT_PATH[@]}; i++)); do
+    case "${SB_WT_FLAGS[$i]}" in *" detached "*) ;; *) continue ;; esac
+    [[ "${SB_WT_PATH[$i]}" == "$SB_INVOKING_TOP" ]] && continue
+    if [[ "${SB_WT_PATH[$i]}" == *$'\n'* || "${SB_WT_PATH[$i]}" == *"$SB_SEP"* ]]; then
+      printf -v detail '%q' "${SB_WT_PATH[$i]}"
+      sb_record hint "$detail" "${SB_WT_HEAD[$i]}" "kept: path cannot be represented in the pruning plan"
+      continue
+    fi
+    case "${SB_WT_FLAGS[$i]}" in
+      *" prunable "*)
+        sb_record hint "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "detached worktree directory is missing (git worktree prune)"
+        continue ;;
+    esac
+    if [[ -z "$SB_LOCAL_DEFAULT" ]] \
+        || ! sb_git merge-base --is-ancestor "${SB_WT_HEAD[$i]}" "refs/heads/$SB_LOCAL_DEFAULT" 2>/dev/null; then
+      sb_record unpushed-detached "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "detached HEAD not in a default branch"
+      continue
+    fi
+    if [[ "$SB_INCLUDE_DETACHED" == true ]]; then
+      dirt=$(sb_detached_reason "$i")
+      if [[ -n "$dirt" ]]; then
+        sb_record blocked "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "$dirt" "${SB_WT_PATH[$i]}"
+      else
+        sb_record delete-worktree "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "detached HEAD already in $SB_LOCAL_DEFAULT" "${SB_WT_PATH[$i]}"
+      fi
+      continue
+    fi
+    dirt=$(sb_worktree_dirt "${SB_WT_PATH[$i]}")
+    if [[ -n "$dirt" ]]; then
+      sb_record hint "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "detached worktree, commit already in $SB_LOCAL_DEFAULT, but has $dirt"
+    else
+      sb_record hint "${SB_WT_PATH[$i]}" "${SB_WT_HEAD[$i]}" "detached worktree, clean, commit already in $SB_LOCAL_DEFAULT"
+    fi
+  done
+}
+
 # Removes a planned branch (and its clean worktree) only if nothing changed since planning.
+# With SB_LOCAL_DEFAULT set, the branch must also still be in that local branch.
 sb_apply_delete() {
   local branch=$1 sha=$2 wt_path=${3:-} detail=$4 dirt i found=false busy
   sb_load_worktrees
   if busy=$(sb_busy_for_branch "$branch"); then
     printf '%s\n' "$busy"
     return 1
+  fi
+  if [[ -n "${SB_LOCAL_DEFAULT:-}" ]]; then
+    if [[ "$branch" == "$SB_LOCAL_DEFAULT" ]] \
+        || ! sb_git merge-base --is-ancestor "$sha" "refs/heads/$SB_LOCAL_DEFAULT" 2>/dev/null; then
+      printf 'no longer in %s\n' "$SB_LOCAL_DEFAULT"
+      return 1
+    fi
+    dirt=$(sb_reflog_outside "$branch" "$SB_LOCAL_DEFAULT")
+    if [[ "$dirt" != 0 ]]; then
+      printf 'its reflog holds %s commit(s) not in %s\n' "$dirt" "$SB_LOCAL_DEFAULT"
+      return 1
+    fi
   fi
   dirt=$(sb_age_reason "$sha" "$wt_path")
   if [[ -n "$dirt" ]]; then printf '%s\n' "$dirt"; return 1; fi
@@ -712,8 +868,13 @@ sb_apply_detached() {
     break
   done
   $found || { printf 'worktree no longer detached at planned commit\n'; return 1; }
-  [[ -f "$advertised" ]] && sb_containing_remote "$sha" "" "$advertised" >/dev/null \
-    || { printf 'detached HEAD no longer confirmed on a remote branch\n'; return 1; }
+  if [[ -n "${SB_LOCAL_DEFAULT:-}" ]]; then
+    sb_git merge-base --is-ancestor "$sha" "refs/heads/$SB_LOCAL_DEFAULT" 2>/dev/null \
+      || { printf 'detached HEAD no longer in %s\n' "$SB_LOCAL_DEFAULT"; return 1; }
+  else
+    [[ -f "$advertised" ]] && sb_containing_remote "$sha" "" "$advertised" >/dev/null \
+      || { printf 'detached HEAD no longer confirmed on a remote branch\n'; return 1; }
+  fi
   sb_git worktree remove "$path" 2>&1 || return 1
   printf '%s\tworktree:%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$path" "$sha" "$detail" \
     >> "$SB_GIT_DIR/prune-branches.log"

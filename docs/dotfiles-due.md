@@ -56,7 +56,9 @@ lists the current repository's items as due and notes that it is not tracked
 yet. Runs in a linked worktree count for the main repository, except
 `wipe-clean`, which counts for each main working tree it covered: run from a
 repository's root or from a folder above several repositories, it records each
-of them, but not linked worktrees. A submodule counts as its own repository; a repository made with
+of them, but not linked worktrees. `prune-branches` counts in repositories
+without a remote too, where it checks branches against the local default
+branch. A submodule counts as its own repository; a repository made with
 `--separate-git-dir` is keyed by its Git folder, which is what
 `git worktree list` names as its main worktree.
 

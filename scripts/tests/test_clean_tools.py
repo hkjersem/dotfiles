@@ -48,10 +48,10 @@ class CleanToolsTests(unittest.TestCase):
         path.write_text("#!/bin/bash\n" + body)
         path.chmod(0o755)
 
-    def run_script(self, script, *args, answers=""):
+    def run_script(self, script, *args, answers="", cwd=None):
         return subprocess.run(
             ["/bin/bash", str(REPO / "scripts" / script), *map(str, args)],
-            cwd=self.source, env=self.env, input=answers, text=True,
+            cwd=cwd or self.source, env=self.env, input=answers, text=True,
             capture_output=True, timeout=20,
         )
 
@@ -179,6 +179,19 @@ fi
         result = self.run_script("wipe-clean.sh", answers="y\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.selected_targets(), {"./node_modules", "./nested/.oxlintcache"})
+
+    def test_wipe_without_a_path_refuses_the_home_folder_and_accepts_an_explicit_path(self):
+        self.mock_deletion()
+        self.write("build/file")
+        self.env["HOME"] = str(self.source)
+        refused = self.run_script("wipe-clean.sh", answers="y\n")
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn("give the path to confirm", refused.stderr)
+        self.assertFalse(self.selected_targets())
+
+        explicit = self.run_script("wipe-clean.sh", self.source, answers="y\n", cwd=self.root)
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+        self.assertEqual(self.selected_targets(), {"./build"})
 
     def test_wipe_refusal_deletes_nothing(self):
         self.mock_deletion()

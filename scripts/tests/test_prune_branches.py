@@ -751,7 +751,7 @@ class PruneBranchesTests(unittest.TestCase):
         self.assertIn("could not fetch origin", result.stdout)
         self.assertIn("merged", self.branches())
 
-    def test_recursive_scan_skips_repositories_without_remote_and_generated_folders(self):
+    def test_recursive_scan_checks_repositories_without_remote_and_skips_generated_folders(self):
         self.pushed_branch("merged")
         self.git(self.other, "fetch", "-q")
         self.delete_on_remote("merged")
@@ -768,7 +768,7 @@ class PruneBranchesTests(unittest.TestCase):
         result = self.run_prune("--yes", cwd=self.root / "dev")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 repositories", result.stdout)
-        self.assertIn("No remote (skipped)", result.stdout)
+        self.assertIn("1 without a remote", result.stdout)
         self.assertNotIn("merged", self.branches())
         self.assertEqual(self.branches(local), {"main", "feature"})
 
@@ -801,7 +801,7 @@ class PruneBranchesTests(unittest.TestCase):
         result = self.run_prune("--yes", cwd=self.root / "dev")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("merged", self.branches())
-        completed = [("prune-branches", "completed", str(self.work)), ("prune-branches", "completed", str(lib))]
+        completed = [("prune-branches", "completed", str(path)) for path in (self.work, lib, local)]
         self.assertEqual(sorted(runs()), sorted(completed))
 
         narrowed = self.run_prune("--yes", "--older-than", "1d", cwd=self.root / "dev")
@@ -811,7 +811,8 @@ class PruneBranchesTests(unittest.TestCase):
         self.git(lib, "remote", "set-url", "origin", str(self.root / "missing.git"))
         partial = self.run_prune("--yes", cwd=self.root / "dev")
         self.assertEqual(partial.returncode, 1, partial.stdout + partial.stderr)
-        self.assertEqual(sorted(runs()), sorted(completed + [("prune-branches", "empty", str(self.work))]))
+        self.assertEqual(sorted(runs()), sorted(completed + [("prune-branches", "empty", str(path))
+                                                             for path in (self.work, local)]))
 
     def test_unreadable_branches_fail_that_repository_and_record_nothing_for_it(self):
         state = self.root / "state"
@@ -826,6 +827,181 @@ class PruneBranchesTests(unittest.TestCase):
         runs = [(run["outcome"], run["repo"]) for run in
                 map(json.loads, (state / "runs.jsonl").read_text().splitlines())]
         self.assertEqual(runs, [("empty", str(self.work))])
+
+    def local_repository(self):
+        local = self.root / "dev" / "local"
+        self.git(self.root, "init", "-q", str(local))
+        self.commit(local, "base")
+        return local
+
+    def test_local_repository_lists_merged_branches_and_prunes_them_with_include_merged(self):
+        local = self.local_repository()
+        done = self.root / "dev" / "wt-done"
+        self.git(local, "worktree", "add", "-q", str(done), "-b", "done")
+        self.commit(done, "done")
+        self.git(local, "merge", "-q", "done")
+        self.git(local, "switch", "-q", "-c", "merged-commit")
+        self.commit(local, "merged-commit")
+        self.git(local, "switch", "-q", "main")
+        self.git(local, "merge", "-q", "--no-ff", "--no-edit", "merged-commit")
+        self.git(local, "switch", "-q", "-c", "unmerged")
+        self.commit(local, "unmerged")
+        self.git(local, "switch", "-q", "main")
+        self.commit(local, "newer on main")
+        fresh = self.root / "dev" / "wt-fresh"
+        self.git(local, "worktree", "add", "-q", str(fresh), "-b", "fresh")
+        dirty = self.root / "dev" / "wt-dirty"
+        self.git(local, "worktree", "add", "-q", str(dirty), "-b", "dirty")
+        self.commit(dirty, "dirty")
+        self.git(local, "merge", "-q", "--no-edit", "dirty")
+        (dirty / "notes.txt").write_text("work in progress")
+        detached = self.root / "dev" / "wt-detached"
+        self.git(local, "worktree", "add", "-q", "--detach", str(detached), "done")
+        all_branches = {"main", "done", "merged-commit", "unmerged", "fresh", "dirty"}
+
+        listed = self.run_prune("--yes", cwd=local)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertIn("(no remote)", listed.stdout)
+        self.assertRegex(listed.stdout, r"done +\w{7}  merged into main \(prune with --include-merged\)")
+        self.assertIn("merged-commit", listed.stdout)
+        self.assertIn("detached worktree, clean, commit already in main", listed.stdout)
+        self.assertNotRegex(listed.stdout, r"• (fresh|unmerged) ")
+        self.assertRegex(listed.stdout, r"Not reported +2 unpushed branch\(es\)")
+        self.assertEqual(self.branches(local), all_branches)
+        self.assertTrue(done.exists() and detached.exists())
+
+        result = self.run_prune("--include-merged", "--include-detached", "--yes", cwd=local)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("worktree has 1 uncommitted change(s)", result.stdout)
+        self.assertEqual(self.branches(local), all_branches - {"done", "merged-commit"})
+        self.assertFalse(done.exists() or detached.exists())
+        self.assertTrue(fresh.exists() and dirty.exists())
+        log = (local / ".git" / "prune-branches.log").read_text()
+        self.assertIn("done", log)
+        self.assertIn("worktree:" + str(detached), log)
+
+    def test_local_repository_without_branch_history_or_default_branch_is_kept(self):
+        local = self.local_repository()
+        self.git(local, "switch", "-q", "-c", "old")
+        self.commit(local, "old")
+        self.git(local, "switch", "-q", "main")
+        self.git(local, "merge", "-q", "old")
+        (local / ".git" / "logs" / "refs" / "heads" / "old").unlink()
+        result = self.run_prune("--include-merged", "--yes", cwd=local)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("in main, but its reflog is gone", result.stdout)
+        self.assertIn("old", self.branches(local))
+
+        self.git(local, "branch", "-m", "main", "work")
+        self.git(local, "switch", "-q", "-c", "merged")
+        self.commit(local, "merged")
+        self.git(local, "switch", "-q", "work")
+        self.git(local, "merge", "-q", "merged")
+        result = self.run_prune("--include-merged", "--yes", cwd=local)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("merged", self.branches(local))
+
+    def test_local_branch_whose_reflog_holds_unmerged_commits_is_kept(self):
+        local = self.local_repository()
+        topic = self.root / "dev" / "wt-topic"
+        self.git(local, "worktree", "add", "-q", str(topic), "-b", "topic")
+        merged = self.commit(topic, "merged")
+        self.git(local, "merge", "-q", "topic")
+        self.commit(topic, "only in the reflog")
+        self.git(topic, "reset", "-q", "--hard", merged)
+        result = self.run_prune("--include-merged", "--yes", cwd=local)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("its reflog holds 1 commit(s) not in it", result.stdout)
+        self.assertIn("topic", self.branches(local))
+        self.assertTrue(topic.exists())
+
+    def test_hint_only_local_repository_does_not_fail_a_batch(self):
+        local = self.local_repository()
+        self.git(local, "branch", "-m", "main", "work")
+        self.env.update(GIT_AUTHOR_DATE="2020-01-01T00:00:00", GIT_COMMITTER_DATE="2020-01-01T00:00:00")
+        self.git(local, "switch", "-q", "-c", "old")
+        self.commit(local, "old")
+        self.git(local, "switch", "-q", "work")
+        self.git(local, "branch", "old-fresh", "work")
+        del self.env["GIT_AUTHOR_DATE"], self.env["GIT_COMMITTER_DATE"]
+        self.pushed_branch("merged")
+        self.delete_on_remote("merged")
+        result = self.run_prune("--yes", cwd=self.root / "dev")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("not merged into a default branch, last commit", result.stdout)
+        self.assertNotIn("merged", self.branches())
+        self.assertEqual(self.branches(local), {"work", "old", "old-fresh"})
+
+        local_main = self.root / "dev" / "fresh"
+        self.git(self.root, "init", "-q", str(local_main))
+        self.commit(local_main, "base")
+        self.env.update(GIT_COMMITTER_DATE="2020-01-01T00:00:00")
+        self.git(local_main, "branch", "old-fresh")
+        del self.env["GIT_COMMITTER_DATE"]
+        listed = self.run_prune("--include-merged", "--yes", cwd=local_main)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertRegex(listed.stdout, r"old-fresh +\w{7}  no commits of its own, created \d+ days ago")
+        self.assertIn("old-fresh", self.branches(local_main))
+
+    def test_local_default_branch_changed_at_the_prompt_deletes_nothing(self):
+        local = self.local_repository()
+        self.git(local, "switch", "-q", "-c", "done")
+        self.commit(local, "done")
+        self.git(local, "switch", "-q", "main")
+        self.git(local, "merge", "-q", "done")
+        self.git(local, "branch", "other")
+        process = subprocess.Popen(["/bin/bash", str(SCRIPT), "--include-merged"], cwd=local, env=self.env,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def stop():
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+        self.addCleanup(stop)
+        shown = b""
+        while not shown.endswith(b"[y/N] "):
+            char = process.stdout.read(1)
+            self.assertTrue(char, shown.decode(errors="replace"))
+            shown += char
+        self.assertIn(b"done", shown)
+        self.git(local, "config", "init.defaultBranch", "other")
+        rest, errors = process.communicate(b"y", timeout=60)
+        self.assertEqual(process.returncode, 1, (shown + rest + errors).decode())
+        self.assertIn("the local default branch changed since planning", rest.decode())
+        self.assertIn("done", self.branches(local))
+
+    def test_local_apply_rechecks_the_branch_is_still_merged(self):
+        local = self.local_repository()
+        self.git(local, "switch", "-q", "-c", "done")
+        sha = self.commit(local, "done")
+        self.git(local, "switch", "-q", "main")
+        self.git(local, "merge", "-q", "done")
+        base = self.git(local, "rev-parse", "HEAD~1")
+        script = (f'source "{REPO}/scripts/lib/clean-targets.sh"; source "{REPO}/scripts/lib/stale-branches.sh"; '
+                  f'SB_GIT_DIR="{local}/.git"; SB_TMP="{self.root}/tmp"; SB_LOCAL_DEFAULT=main; '
+                  f'git -C "{local}" reset -q --hard {base}; sb_apply_delete done {sha} "" merged')
+        result = subprocess.run(["/bin/bash", "-c", script], env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no longer in main", result.stdout)
+        self.assertIn("done", self.branches(local))
+        self.git(local, "reset", "-q", "--hard", sha)
+        script = script.replace("SB_LOCAL_DEFAULT=main", "SB_LOCAL_DEFAULT=done").replace(
+            f"git -C \"{local}\" reset -q --hard {base}; ", "")
+        result = subprocess.run(["/bin/bash", "-c", script], env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no longer in done", result.stdout)
+        self.assertIn("done", self.branches(local))
+
+    def test_home_folder_needs_an_explicit_path(self):
+        home = Path(self.env["HOME"])
+        self.git(self.root, "clone", "-q", str(self.origin), str(home / "app"))
+        refused = self.run_prune("--dry-run", "--no-fetch", cwd=home)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("give the path to confirm", refused.stderr)
+        self.assertEqual(refused.stdout, "")
+
+        explicit = self.run_prune("--dry-run", "--no-fetch", home, cwd=home)
+        self.assertEqual(explicit.returncode, 0, explicit.stdout + explicit.stderr)
+        self.assertIn("1 repository", explicit.stdout)
 
     def test_invalid_arguments(self):
         for args in (("--no-fetch",), ("--yes", "--dry-run"), ("--depth", "0"), ("--bogus",),

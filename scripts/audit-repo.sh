@@ -439,13 +439,15 @@ SB_TMP=$AUDIT_TMP
 SB_INVOKING_TOP=$(pwd -P)
 if $NO_PACKAGE_MANAGER; then
   info "Stale-branch classification skipped (--no-package-manager)"
-elif [[ -z "$HAS_REMOTE" ]]; then
-  info "No remote — stale branch check skipped"
 elif ! SB_GIT_DIR=$(sb_common_dir "$GIT_ROOT"); then
   SB_ERR=$(git -C "$GIT_ROOT" rev-parse --path-format=absolute --git-common-dir 2>&1 >/dev/null | head -1)
   check_failed "Could not resolve the Git directory${SB_ERR:+ ($SB_ERR)} — stale branch check skipped"
 else
-  STALE_PLAN=$(sb_classify "$SB_GIT_DIR/$SB_SNAPSHOT_FILE")
+  if [[ -n "$HAS_REMOTE" ]]; then
+    STALE_PLAN=$(sb_classify "$SB_GIT_DIR/$SB_SNAPSHOT_FILE")
+  else
+    STALE_PLAN=$(sb_classify_local)
+  fi
   stale_rows() {
     local kind name _ detail wt
     while IFS="$SB_SEP" read -r kind name _ detail wt; do
@@ -473,14 +475,18 @@ else
     stale_rows review
     stale_rows unverified
   fi
-  if [[ $((STALE_DELETE + STALE_BLOCKED + STALE_REVIEW)) -eq 0 ]]; then
+  if [[ $((STALE_DELETE + STALE_BLOCKED + STALE_REVIEW)) -eq 0 && -n "$HAS_REMOTE" ]]; then
     ok "No branches with a deleted remote branch"
   fi
   if [[ "$STALE_HINTS" -gt 0 ]]; then
     info "${STALE_HINTS} branch(es) or worktree(s) look stale but are kept"
     stale_rows hint
   fi
-  info "${DIM}Based on remote-tracking refs from the last fetch${RESET}"
+  if [[ -n "$HAS_REMOTE" ]]; then
+    info "${DIM}Based on remote-tracking refs from the last fetch${RESET}"
+  else
+    info "${DIM}No remote: merged means already in the local default branch${RESET}"
+  fi
 fi
 
 section_end

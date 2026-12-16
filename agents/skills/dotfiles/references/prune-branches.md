@@ -6,15 +6,18 @@ rules: `~/.dotfiles/docs/prune-branches.md`.
 It deletes local branches whose upstream branch was deleted on the remote,
 once their commits are confirmed on a remote. It first removes each such
 branch's clean linked worktree, wherever it is on disk, including outside the
-repository. Never-pushed branches and repositories without a remote are never
-changed.
+repository. Never-pushed branches are never changed. In a repository without
+a remote, only `--include-merged` deletes branches, and only those already in
+the local default branch.
 
 ## Scope
 
 `path` defaults to the current directory. Inside a repository or worktree
 only that repository is checked; elsewhere it searches for repositories
-recursively (`--depth`, default 4). Outside a repository, confirm that the
-user wants every repository under that directory before running.
+recursively (`--depth`, default 4); without a path it refuses `/` and the home
+folder, so pass the path only when the user asked for that whole folder.
+Outside a repository, confirm that the user wants every repository under that
+directory before running.
 
 ## Preview, then apply
 
@@ -36,7 +39,8 @@ than an earlier one showed.
    this check. Plain invocation prompts [y/N]; closed input cancels.
 
 Add `--include-merged` only when the user asks to also delete merged branches
-whose remote branch still exists.
+whose remote branch still exists, or merged branches in a repository without a
+remote.
 Add `--include-detached` only when the user asks to also remove eligible
 detached linked worktrees. It fetches all configured remotes and checks
 remote reachability, worktree-only history, locks and unfinished operations.

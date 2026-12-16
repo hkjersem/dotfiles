@@ -429,7 +429,8 @@ report-only storage, orphan cleanup and per-tool safety boundaries.
 `prune-branches` finds local branches whose upstream branch was deleted on its
 remote, typically after a pull request was merged. Inside a repository or
 worktree it checks that repository; elsewhere it searches subdirectories
-(`--depth`, default 4), skipping generated folders and submodules.
+(`--depth`, default 4), skipping generated folders and submodules. Without a
+path it refuses to search from `/` or the home folder; give the path to confirm.
 
 ```sh
 prune-branches --dry-run          # fetch, then show the plan without prompting
@@ -446,9 +447,10 @@ uncertain is listed for review instead. With `--include-merged`, local
 branches already merged into the default branch are deleted too, even when
 their remote branch still exists; the remote branch is kept. The flag also
 includes branches tracking another local branch when their commits are
-confirmed on a remote, including pull request heads. Never-pushed
-branches, repositories without a remote, and protected names such as `main`
-are never deleted. A
+confirmed on a remote, including pull request heads. In a repository without
+a remote, `--include-merged` deletes branches already in the local default
+branch, keeping branches that never had commits of their own. Never-pushed
+branches and protected names such as `main` are never deleted. A
 branch's linked worktree is removed first, and only when it has no
 uncommitted changes or unique commits; ignored generated artifacts such as
 `node_modules/` are discarded with it.
@@ -479,8 +481,9 @@ GitHub Actions results for the current branch. Run it
 inside a repository or select one explicitly; a subdirectory is resolved to
 the Git root. It also lists what `prune-branches` would delete, review, or
 keep, based on remote-tracking refs from the last fetch; it never fetches or
-deletes branches itself. In a repository without a remote, the stale-branch,
-CI and knowledge-concentration checks are skipped.
+deletes branches itself. In a repository without a remote, the stale-branch
+check compares branches with the local default branch, and the CI and
+knowledge-concentration checks are skipped.
 
 ```sh
 audit-repo
