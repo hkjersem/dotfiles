@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Generates/updates the managed section of ~/.gitconfig_local and writes
-# ~/.gitconfig_local_work and ~/.gitconfig_local_personal.
-# Content outside the managed markers in ~/.gitconfig_local is preserved.
+# Writes the work and personal Git identities (~/.gitconfig_local_work and
+# ~/.gitconfig_local_personal, each with a dotfiles.context marker) and, on first
+# setup, the work folder and its personal exceptions in
+# ~/.config/dotfiles/folder-contexts. work-context.py then generates the managed
+# includeIf block in ~/.gitconfig_local; content outside it is preserved.
 # Called during install. Safe to re-run — prompts before overwriting.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONTEXTS="$SCRIPT_DIR/lib/folder_contexts.py"
+WORK_CONTEXT="$SCRIPT_DIR/work-context.py"
 OUTPUT="$HOME/.gitconfig_local"
 OUTPUT_WORK="$HOME/.gitconfig_local_work"
 OUTPUT_PERSONAL="$HOME/.gitconfig_local_personal"
-MARKER_BEGIN="# --- BEGIN setup-git-local.sh ---"
-MARKER_END="# --- END setup-git-local.sh ---"
 
 die() { echo "Error: $*" >&2; exit 1; }
 
@@ -54,107 +57,86 @@ for file in "$OUTPUT" "$OUTPUT_WORK" "$OUTPUT_PERSONAL"; do
         die "$file is not a regular file."
     fi
 done
+python3 "$CONTEXTS" check || exit 1
+work_entries="$(python3 "$CONTEXTS" work-entries)" || exit 1
 
 echo ""
 echo "Git local config setup"
 echo "----------------------"
 echo "The global default is $personal_name <$personal_email> (from your global Git configuration)."
-echo "Use this to configure directory-based overrides for this machine."
+echo "Use this to configure a work identity for work folders on this machine."
 echo ""
 
-if [[ -f "$OUTPUT" ]]; then
-    echo "$OUTPUT already exists:"
-    echo ""
-    cat "$OUTPUT" || die "Could not read $OUTPUT."
+if [[ -f "$OUTPUT" || -f "$OUTPUT_WORK" ]]; then
+    if [[ -n "$work_entries" ]]; then
+        echo "Work folders:"
+        printf '  %s\n' "$work_entries"
+    else
+        echo "No work folders are listed."
+    fi
     echo ""
     confirm "Reconfigure? [y/N] " || { echo "Skipping."; exit 0; }
     echo ""
 fi
 
-is_work=false
+if ! confirm "Configure a work identity? [y/N] "; then
+    if [[ -n "$work_entries" ]]; then
+        echo "Work folders are still listed, so nothing changed."
+        echo "Remove them with work-context --unset <folder>."
+    else
+        echo "No work identity configured; nothing changed."
+    fi
+    exit 0
+fi
+
+work_dir=""
 exceptions=()
-if confirm "Configure a work identity for a directory? [y/N] "; then
-    is_work=true
+if [[ -n "$work_entries" ]]; then
+    echo "Keeping the listed work folders; change them with work-context --set or --unset."
+else
     read_answer "Work directory [~/Developer]: " work_dir
     work_dir="$(normalize_directory "${work_dir:-~/Developer}")" || exit 1
+fi
 
-    read_answer "Work email: " work_email
-    [[ -n "$work_email" ]] || die "Work email must not be empty."
-    read_answer "Work name [$personal_name]: " work_name
-    work_name="${work_name:-$personal_name}"
+read_answer "Work email: " work_email
+[[ -n "$work_email" ]] || die "Work email must not be empty."
+read_answer "Work name [$personal_name]: " work_name
+work_name="${work_name:-$personal_name}"
 
-    # Collect personal exception directories within the work dir
+if [[ -n "$work_dir" ]]; then
     echo ""
     echo "Add personal repo exceptions inside $work_dir (leave blank to finish):"
     while true; do
         read_answer "  Exception path (e.g. ~/Developer/personal-project): " exc
         [[ -z "$exc" ]] && break
         exc="$(normalize_directory "$exc")" || exit 1
-        exceptions+=("$exc")
+        exceptions+=(personal "$exc")
     done
+    entries=(work "$work_dir" "${exceptions[@]+"${exceptions[@]}"}")
+    python3 "$CONTEXTS" add --check "${entries[@]}" || exit 1
 fi
 
 umask 077
 temporary="$(mktemp -d "$HOME/.gitconfig-setup.XXXXXX")" || die "Could not create temporary configuration files."
-trap 'rm -f "$temporary/work" "$temporary/personal" "$temporary/block" "$temporary/local"; rmdir "$temporary"' EXIT
-block="$temporary/block"
-printf '%s\n' "$MARKER_BEGIN" > "$block" || die "Could not write the managed block."
+trap 'rm -f "$temporary/work" "$temporary/personal"; rmdir "$temporary"' EXIT
 
-if [[ "$is_work" == true ]]; then
-    git config --file "$temporary/work" user.name "$work_name" \
-        && git config --file "$temporary/work" user.email "$work_email" \
-        && git config --file "$temporary/personal" user.name "$personal_name" \
-        && git config --file "$temporary/personal" user.email "$personal_email" \
-        || die "Could not generate Git identities."
-    git config --file "$block" "includeIf.gitdir:${work_dir%/}/.path" "$OUTPUT_WORK" \
-        || die "Could not configure the work directory."
-    for exc in "${exceptions[@]}"; do
-        git config --file "$block" --add "includeIf.gitdir:${exc%/}/.path" "$OUTPUT_PERSONAL" \
-            || die "Could not configure the personal exception."
-    done
-else
-    printf '%s\n' "# No machine-specific git overrides" >> "$block" || die "Could not write the managed block."
-fi
-printf '%s\n' "$MARKER_END" >> "$block" || die "Could not finish the managed block."
+git config --file "$temporary/work" user.name "$work_name" \
+    && git config --file "$temporary/work" user.email "$work_email" \
+    && git config --file "$temporary/work" dotfiles.context work \
+    && git config --file "$temporary/personal" user.name "$personal_name" \
+    && git config --file "$temporary/personal" user.email "$personal_email" \
+    && git config --file "$temporary/personal" dotfiles.context personal \
+    || die "Could not generate Git identities."
 
-# Read replacement lines from a file: macOS awk rejects multiline -v values.
-if [[ -f "$OUTPUT" ]]; then
-    awk -v begin="$MARKER_BEGIN" -v end="$MARKER_END" '
-        FILENAME == ARGV[1] { block[++count]=$0; next }
-        $0 == begin {
-            if (inside || found) { bad=1; exit }
-            found=1; inside=1
-            for (i=1; i<=count; i++) print block[i]
-            next
-        }
-        $0 == end {
-            if (!inside) { bad=1; exit }
-            inside=0
-            next
-        }
-        !inside { print }
-        END {
-            if (bad || inside) exit 1
-            if (!found) {
-                print ""
-                for (i=1; i<=count; i++) print block[i]
-            }
-        }
-    ' "$block" "$OUTPUT" > "$temporary/local" \
-        || die "Could not replace the managed block; check for missing or duplicate markers."
-else
-    cat "$block" > "$temporary/local" || die "Could not prepare $OUTPUT."
-fi
-git config --file "$temporary/local" --list >/dev/null || die "The resulting Git configuration is invalid."
+mv -f "$temporary/work" "$OUTPUT_WORK" \
+    && mv -f "$temporary/personal" "$OUTPUT_PERSONAL" \
+    || die "Could not save the Git identities."
 
-if [[ "$is_work" == true ]]; then
-    mv -f "$temporary/work" "$OUTPUT_WORK" \
-        && mv -f "$temporary/personal" "$OUTPUT_PERSONAL" \
-        || die "Could not save the Git identities."
+if [[ -n "$work_dir" ]]; then
+    python3 "$CONTEXTS" add "${entries[@]}" || die "Could not save the work folders."
 fi
-mv -f "$temporary/local" "$OUTPUT" || die "Could not save $OUTPUT."
+
+python3 "$WORK_CONTEXT" --apply --yes || die "Could not save the Git rules in $OUTPUT."
 
 echo ""
-echo "Updated $OUTPUT:"
-echo ""
-cat "$OUTPUT" || die "Could not read $OUTPUT."
+echo "Updated the Git identities. Check a folder with work-context or git whoami."

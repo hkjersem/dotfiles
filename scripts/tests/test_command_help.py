@@ -408,6 +408,21 @@ zpty -d z
                 offered = self.complete(["dotfiles-profile"], suffix)["dotfiles-profile"]
                 self.assertEqual(offered & {"personal", "work"}, expected)
 
+    def test_work_context_completes_kinds_after_set_and_folders_elsewhere(self):
+        files = {"folder/keep.txt": "", "notes.txt": ""}
+        for suffix, expected, absent in (
+            (" --set ", {"personal", "work"}, {"folder", "notes.txt"}),
+            (" -s w", {"work"}, {"personal"}),
+            (" --set work ", {"folder"}, {"notes.txt", "work"}),
+            (" ", {"folder"}, {"notes.txt", "work"}),
+        ):
+            with self.subTest(suffix=suffix):
+                offered = self.complete(["work-context"], suffix, files=files)["work-context"]
+                self.assertTrue(expected.issubset(offered), offered)
+                self.assertFalse(absent & offered, offered)
+        flags = self.complete(["work-context"])["work-context"]
+        self.assertTrue({"--set", "--unset", "--apply", "--list"}.issubset(flags), flags)
+
     def test_pm_completes_package_scripts_without_running_project_commands(self):
         manifest = {"scripts": {
             "build": "node build.js",

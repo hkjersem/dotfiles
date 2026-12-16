@@ -37,7 +37,9 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `git/gitconfig` | Git aliases, settings, user config — global default email is personal; machine-local overrides via `~/.gitconfig_local` |
 | `git/gitignore_global` | Global gitignore |
 | `ssh/config` | SSH host config |
-| `scripts/setup-git-local.sh` | Interactive setup of the untracked machine-local Git identity files (`~/.gitconfig_local*`); called by `applications.sh` |
+| `scripts/setup-git-local.sh` | Interactive setup of the untracked machine-local Git identity files (`~/.gitconfig_local_work`, `_personal`, with `dotfiles.context` markers) and, on first setup, the work folder; called by `applications.sh` |
+| `scripts/work-context.py` | Show, list, set or unset folder contexts and regenerate the Git rules from them; `--apply --quiet` runs in `dotfiles-update`. Invoked by `work-context` |
+| `scripts/lib/folder_contexts.py` | Parses `~/.config/dotfiles/folder-contexts` (most specific folder wins), plans and writes the generated includeIf block in `~/.gitconfig_local` and identity markers; small internal CLI for setup |
 | `scripts/dotfiles-help.py` | Searchable terminal cheat sheet of custom commands (`dotfiles-help`, `pmh` for package managers) |
 | `scripts/lib/command_help.py` | Shared command registry: descriptions, cautions and examples used by `--help`, the cheat sheet and completion |
 | `scripts/clean-docker.py` | Inspect Docker storage and, after confirmation, prune selected build cache, dangling images or (opt-in) stopped containers; never running containers or volumes. See [docs/cleanup.md](docs/cleanup.md) |
@@ -127,7 +129,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 - **Keep machine-local settings for repo scripts** in `~/.config/dotfiles/`, outside Git. Use a different path only when the tool requires it (`~/.zshrc_local`, `~/.gitconfig_local*`).
 - **Machine profile** lives in `~/.config/dotfiles/profile`, never in Git. Load it through `scripts/machine-profile.sh`; conditional Brewfile entries use the exported `DOTFILES_PROFILE` for automatic installation only. Update and sync installed tools on either profile, regardless of their intended profile; never uninstall them automatically.
 - **Local machine overrides** belong in `~/.zshrc_local` (shell) and `~/.gitconfig_local` (git) — these files are intentionally untracked. Run `scripts/setup-git-local.sh` to generate the git local config interactively.
-- **Git identity is directory-based** — global default is the personal email; `~/.gitconfig_local` applies work identity under the work directory, with optional personal exceptions. Never hardcode emails in tracked files — `setup-git-local.sh` prompts for work email and reads the personal identity from the effective global Git configuration (`git config --global user.email` and `user.name`).
+- **Git identity is directory-based** — global default is the personal email; `~/.config/dotfiles/folder-contexts` lists work folders and personal exceptions, and `work-context` generates the managed includeIf block in `~/.gitconfig_local` from it. Never edit that block by hand. Never hardcode emails in tracked files — `setup-git-local.sh` prompts for work email and reads the personal identity from the effective global Git configuration (`git config --global user.email` and `user.name`).
 - **After making changes** that affect symlinks, brew formulae, plugins, or npm globals — run `bash scripts/audit.sh` to verify the repo and installed state are consistent
 - **After installing or removing skills** via `npx skills` — run `bash scripts/audit-skills.sh --fix-symlinks` to sync symlinks across all preferred agent providers
 - **Repo-authored skills** belong in `agents/skills/` and are linked with `bash scripts/sync-agent-skills.sh`. Existing names are conflicts and must never be overwritten automatically.

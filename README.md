@@ -172,8 +172,22 @@ Git uses your global personal identity by default. During installation,
 `scripts/setup-git-local.sh` can configure a work identity for a directory,
 with personal exceptions inside it. This is independent of the machine profile.
 
+The folders live in `~/.config/dotfiles/folder-contexts`, one `work <path>` or
+`personal <path>` per line; the most specific folder wins and unlisted folders
+are personal. `work-context` shows a folder's context and changes the list after
+a preview, then regenerates the `includeIf` rules in the managed block of
+`~/.gitconfig_local`. The identity files carry a `dotfiles.context` marker that
+`git whoami` shows. `dotfiles-update` keeps the rules in step; the first time
+it would change them, it asks you to run `work-context --apply` in a terminal.
+An existing managed block from older setups is turned into the folder list.
+Symlinked folders get a rule for both their listed and physical path, a
+personal folder outside every work folder needs no rule, and the folder list and
+identity files are kept readable only by you.
+
 ```sh
 bash ~/.dotfiles/scripts/setup-git-local.sh
+work-context                                  # this folder's context and rule
+work-context --set personal ~/Developer/side-project
 git whoami
 ```
 

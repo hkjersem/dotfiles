@@ -77,6 +77,8 @@ dotfiles-install() { bash "$HOME/.dotfiles/scripts/dotfiles-install.sh" "$@"; }
 dotfiles-defaults() { bash "$HOME/.dotfiles/macos/osxdefaults.sh" "$@"; }
 dotfiles-audit() { bash "$HOME/.dotfiles/scripts/audit.sh" "$@"; }
 dotfiles-profile() { bash "$HOME/.dotfiles/scripts/machine-profile.sh" "$@"; }
+# Which folders use the work context, and the Git rules made from them.
+work-context() { python3 "$HOME/.dotfiles/scripts/work-context.py" "$@"; }
 # Maintenance commands and roadmap routines due on this Mac and in the current repository.
 dotfiles-due() { python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" "$@"; }
 

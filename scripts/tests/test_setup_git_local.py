@@ -64,8 +64,14 @@ class GitLocalSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def snapshot(self):
-        return {path.name: path.read_bytes() for path in self.home.glob(".gitconfig*")
-                if path.is_file()}
+        files = [path for path in self.home.glob(".gitconfig*") if path.is_file()]
+        contexts = self.home / ".config/dotfiles/folder-contexts"
+        if contexts.exists():
+            files.append(contexts)
+        return {path.name: path.read_bytes() for path in files}
+
+    def contexts(self):
+        return (self.home / ".config/dotfiles/folder-contexts").read_text()
 
     def test_work_identity_and_personal_exception(self):
         self.configure_work()
@@ -75,6 +81,10 @@ class GitLocalSetupTests(unittest.TestCase):
         self.assertEqual(self.identity(self.exception, "name"), "Personal # Example")
         for name in (".gitconfig_local", ".gitconfig_local_work", ".gitconfig_local_personal"):
             self.assertEqual((self.home / name).stat().st_mode & 0o777, 0o600)
+        self.assertIn("work ~/Developer\n", self.contexts())
+        self.assertIn("personal ~/Developer/personal\n", self.contexts())
+        self.assertEqual(self.git("-C", str(self.project), "config", "dotfiles.context").strip(), "work")
+        self.assertEqual(self.git("-C", str(self.exception), "config", "dotfiles.context").strip(), "personal")
 
     def test_whoami_reports_effective_identity_and_source(self):
         self.configure_work()
@@ -87,34 +97,38 @@ class GitLocalSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Work # "Example" <work@example.invalid>', result.stdout)
         self.assertIn("~/.gitconfig_local_work", result.stdout)
+        self.assertIn("context: work  (~/.gitconfig_local_work)", result.stdout)
 
     def test_personal_setup_needs_no_work_identity(self):
         result = self.run_setup("\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.identity(self.project), "personal@example.invalid")
-        self.assertFalse((self.home / ".gitconfig_local_work").exists())
+        self.assertEqual(self.snapshot(), {".gitconfig": (self.home / ".gitconfig").read_bytes()})
 
     def test_reconfigure_preserves_unmanaged_settings(self):
         self.configure_work()
         prefix = "[core]\n\teditor = example-editor\n"
         suffix = "\n[fetch]\n\tprune = true\n"
         self.output.write_text(prefix + self.output.read_text() + suffix)
-        result = self.run_setup("y\ny\n\nchanged@example.invalid\n\n\n")
+        contexts = self.contexts()
+        result = self.run_setup("y\ny\nchanged@example.invalid\n\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.output.read_text().startswith(prefix))
         self.assertTrue(self.output.read_text().endswith(suffix))
         self.assertEqual(self.output.read_text().count(BEGIN), 1)
+        self.assertEqual(self.contexts(), contexts)
         self.assertEqual(self.identity(self.project), "changed@example.invalid")
-        self.assertEqual(self.identity(self.exception), "changed@example.invalid")
+        self.assertEqual(self.identity(self.exception), "personal@example.invalid")
         self.assertEqual(self.identity(self.project, "name"), "Personal # Example")
 
     def test_appends_to_unmanaged_config(self):
         original = "[fetch]\n\tprune = true\n"
         self.output.write_text(original)
-        result = self.run_setup("y\nn\n")
+        result = self.run_setup("y\ny\n~/Developer\nwork@example.invalid\n\n\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.output.read_text().startswith(original))
         self.assertIn(BEGIN, self.output.read_text())
+        self.assertEqual(self.identity(self.project), "work@example.invalid")
 
     def test_declining_reconfiguration_changes_nothing(self):
         self.configure_work()
@@ -123,12 +137,30 @@ class GitLocalSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.snapshot(), before)
 
-    def test_removing_managed_work_overrides_keeps_identity_files(self):
+    def test_declining_work_identity_keeps_listed_work_folders(self):
         self.configure_work()
+        before = self.snapshot()
         result = self.run_setup("y\nn\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.identity(self.project), "personal@example.invalid")
-        self.assertTrue((self.home / ".gitconfig_local_work").exists())
+        self.assertIn("work-context --unset", result.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.identity(self.project), "work@example.invalid")
+
+    def test_older_managed_block_becomes_folder_contexts(self):
+        (self.home / ".gitconfig_local_work").write_text(
+            "[user]\n\tname = Work\n\temail = work@example.invalid\n")
+        (self.home / ".gitconfig_local_personal").write_text(
+            "[user]\n\tname = Personal\n\temail = personal@example.invalid\n")
+        self.output.write_text(
+            f"{BEGIN}\n[includeIf \"gitdir:{self.work}/\"]\n\tpath = {self.home}/.gitconfig_local_work\n"
+            f"[includeIf \"gitdir:{self.exception}/\"]\n\tpath = {self.home}/.gitconfig_local_personal\n{END}\n")
+        result = self.run_setup("y\ny\nnew@example.invalid\n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("~/Developer", result.stdout)
+        self.assertIn("work ~/Developer\n", self.contexts())
+        self.assertIn("personal ~/Developer/personal\n", self.contexts())
+        self.assertEqual(self.identity(self.project), "new@example.invalid")
+        self.assertEqual(self.identity(self.exception), "personal@example.invalid")
 
     def test_cancelled_input_never_changes_config(self):
         before = self.snapshot()
@@ -186,12 +218,29 @@ class GitLocalSetupTests(unittest.TestCase):
         mock.write_text("#!/bin/bash\nprintf 'Simulated write failure\\n' >&2\nexit 1\n")
         mock.chmod(0o755)
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env["PATH"]
-        result = self.run_setup("n\n")
+        result = self.run_setup("y\n\nwork@example.invalid\n\n\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Could not save", result.stderr)
         self.assertNotIn("Updated ", result.stdout)
         self.assertEqual(self.snapshot(), before)
         self.assertFalse(list(self.home.glob(".gitconfig-setup.*")))
+
+    def test_listed_work_folders_without_identity_can_be_set_up(self):
+        contexts = self.home / ".config/dotfiles/folder-contexts"
+        contexts.parent.mkdir(parents=True)
+        contexts.write_text("work ~/Developer\n")
+        result = self.run_setup("y\nwork@example.invalid\n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.identity(self.project), "work@example.invalid")
+
+    def test_invalid_exceptions_are_rejected_before_writes(self):
+        before = self.snapshot()
+        for work, exception in (("~/Developer", "~/Elsewhere"), ("~/Developer", "~/Developer"), ("/", "/")):
+            with self.subTest(work=work, exception=exception):
+                result = self.run_setup(f"y\n{work}\nwork@example.invalid\n\n{exception}\n\n")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("not inside the work folder", result.stderr)
+                self.assertEqual(self.snapshot(), before)
 
     def test_relative_work_directory_is_rejected(self):
         before = self.snapshot()

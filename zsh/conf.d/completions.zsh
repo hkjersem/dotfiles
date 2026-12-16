@@ -7,7 +7,7 @@ typeset -ga dotfiles_commands=(
   agent-awake agent-sessions audit-repo clean-agents clean-caches clean-docker codex-resume copy-clean
   dotfiles-audit dotfiles-defaults dotfiles-due dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
   files history-delete install-node nosync npm-globals-diff npm-release-age
-  pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean
+  pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean work-context
   zla zcode zopen zfork
 )
 compdef _gnu_generic $dotfiles_commands
@@ -47,6 +47,23 @@ _dotfiles_duration_flags() {
   _gnu_generic
 }
 compdef _dotfiles_duration_flags prune-branches audit-repo
+
+# Folder contexts
+
+_dotfiles_work_context() {
+  local previous=${words[CURRENT-1]}
+  if [[ $previous == (-s|--set) ]]; then
+    local -a kinds=('work:Use the work identity and agent home' 'personal:Use the personal identity and agent home')
+    _describe 'context' kinds
+    return
+  fi
+  if [[ $PREFIX == -* ]]; then
+    _gnu_generic
+    return
+  fi
+  _path_files -/
+}
+compdef _dotfiles_work_context work-context
 
 # Help and search
 

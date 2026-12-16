@@ -105,6 +105,9 @@ update_installed_tool claude subheader || exit 1
 update_installed_tool copilot subheader || exit 1
 update_installed_tool codex subheader || exit 1
 
+subheader "Folder contexts"
+python3 ~/.dotfiles/scripts/work-context.py --apply --quiet || step_failed "folder contexts"
+
 subheader "Agent instructions"
 bash ~/.dotfiles/scripts/sync-agent-instructions.sh --quiet || exit 1
 

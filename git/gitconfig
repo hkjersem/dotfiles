@@ -31,8 +31,8 @@
     newlog = log --color --pretty=format:'%C(green)-%C(reset) %C(default)%s%C(reset)' -10
     # change only HEAD's dates: git amend-date 1d, or --shift 1d
     amend-date = "!bash \"$HOME/.dotfiles/scripts/git-amend-date.sh\""
-    # show current git identity and which config file the email comes from
-    whoami = "!f() { name=$(git config user.name); email=$(git config user.email); src=$(git config --show-origin user.email | awk -F'\\t' '{sub(/file:/,\"\",$1); sub(ENVIRON[\"HOME\"],\"~\",$1); print $1}'); echo \"$name <$email>  ($src)\"; }; f"
+    # show current git identity, its config file and the dotfiles.context marker
+    whoami = "!f() { origin() { awk -F'\\t' '{sub(/file:/,\"\",$1); sub(ENVIRON[\"HOME\"],\"~\",$1); print $1}'; }; name=$(git config user.name); email=$(git config user.email); src=$(git config --show-origin user.email | origin); echo \"$name <$email>  ($src)\"; if ! git rev-parse --git-dir >/dev/null 2>&1; then echo \"context: not a Git repository; run work-context\"; return; fi; ctx=$(git config dotfiles.context); ctxsrc=$(git config --show-origin dotfiles.context | origin); if [ -n \"$ctx\" ]; then echo \"context: $ctx  ($ctxsrc)\"; else echo \"context: personal  (no marker)\"; fi; }; f"
     # files with most changes in the last year (churn)
     churn = "!git log --format=format: --name-only --since='1 year ago' | sort | uniq -c | sort -nr | head -20"
     # files most often touched by bug/fix commits (bug cluster hotspots)
