@@ -9,6 +9,9 @@ repository root or in docs/, tasks/ or planning/, are included. Briefs live in
 roadmap/ beside the index, or at the repository root. Overview and check are
 read-only; --sync updates only the generated index block. Exits 1 when a
 roadmap has errors or cannot be read, or no paths are configured.
+The overview shows matching displayed items in linked worktrees once; different
+items and worktree-specific errors remain visible. Worktrees without additional
+items are identified. Check and sync visit each.
 Use --check to print detailed validation results instead of the overview;
 missing paths and paths without managed roadmaps then also exit 1.
 Add --strict with --check for brief-quality warnings; warnings alone do not fail.
@@ -36,6 +39,7 @@ _spec.loader.exec_module(rm)
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import output  # noqa: E402
 import command_help  # noqa: E402
+import run_cadence  # noqa: E402
 
 INDEX_FOLDERS = ("docs", "tasks", "planning")
 DUE_SOON_DAYS = 3
@@ -196,6 +200,52 @@ def due_routines(roadmaps: List[argparse.Namespace], today: datetime.date) -> Tu
     return routines, problems
 
 
+def overview_rows(view: "rm.Overview", briefs: list) -> dict:
+    """Keep each displayed item's rows together when comparing worktrees."""
+    slugs = {brief.slug for brief in briefs}
+
+    def tagged(lines: List[str]) -> list:
+        result = []
+        for line in lines:
+            matches = [slug for slug in slugs if line.startswith(f"  {slug}: ")]
+            result.append((matches[0] if len(matches) == 1 else None, line))
+        return result
+
+    def active_line(brief: "rm.Brief") -> str:
+        return (f"  {brief.slug}: {brief.title}"
+                + (f", blocked: {brief.get('blocked')}" if brief.get("blocked") else ""))
+
+    return {
+        "overdue": tagged(view.overdue),
+        "today": tagged(view.due_today),
+        "upcoming": tagged(view.upcoming),
+        "verifying": [(b.slug, f"  {b.slug}: {b.title}") for b in view.now
+                      if b.status == "verifying"],
+        "active": [(b.slug, active_line(b)) for b in view.now if b.status != "verifying"],
+        "ready": tagged(view.can_start),
+    }
+
+
+def unique_overview_rows(rows: dict, repo: argparse.Namespace, common: Optional[str],
+                         seen: set) -> dict:
+    if not common:
+        return rows
+    signatures = {}
+    for section, entries in rows.items():
+        for slug, line in entries:
+            if slug is not None:
+                signatures.setdefault(slug, []).append((section, line))
+    duplicate = set()
+    for slug, signature in signatures.items():
+        key = (common, repo.index, repo.dir, slug, tuple(signature))
+        if key in seen:
+            duplicate.add(slug)
+        else:
+            seen.add(key)
+    return {section: [(slug, line) for slug, line in entries if slug not in duplicate]
+            for section, entries in rows.items()}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="roadmaps",
                                      description=command_help.description("roadmaps") + "\n\n" +
@@ -237,6 +287,8 @@ Exit status: 0 success; 1 errors or no roadmaps in check/sync; 2 usage; 130 Ctrl
     output.context(today.isoformat())
     quiet: List[str] = []
     failed = False
+    seen_items: set = set()
+    common_dirs: dict = {}
     for repo in roadmaps:
         repo.strict = args.strict
         root = repo.root
@@ -280,35 +332,29 @@ Exit status: 0 success; 1 errors or no roadmaps in check/sync; 2 usage; 130 Ctrl
                       f"({open_count} open, {len(briefs) - open_count} archived)")
             continue
         view = rm.Overview(briefs, today, due_soon_days=DUE_SOON_DAYS)
-        verifying = [b for b in view.now if b.status == "verifying"]
-        active = [b for b in view.now if b.status != "verifying"]
+        rows = overview_rows(view, briefs)
         name = os.path.basename(root)
-        if not (view.overdue or view.due_today or view.upcoming or verifying or active or
-                view.can_start or report.errors):
+        has_items = any(rows.values())
+        if not has_items and not report.errors:
             quiet.append(name)
             continue
+        if root not in common_dirs:
+            common_dirs[root] = (run_cadence.common_dir(root)
+                                 if os.path.exists(os.path.join(root, ".git")) else None)
+        rows = unique_overview_rows(rows, repo, common_dirs[root], seen_items)
         output.section(f"{name}  {home_short(root)}")
-        if view.overdue:
-            output.subsection(output.paint("Overdue", "yellow"))
-            print("\n".join("  " + display_text(line) for line in view.overdue))
-        if view.due_today:
-            output.subsection(output.paint("Due today", "yellow"))
-            print("\n".join("  " + display_text(line) for line in view.due_today))
-        if view.upcoming:
-            output.subsection(output.paint("Upcoming", "dim"))
-            print("\n".join("  " + display_text(line) for line in view.upcoming))
-        if verifying:
-            output.subsection(output.paint("Awaiting your acceptance", "cyan"))
-            print("\n".join(display_text(f"    {b.slug}: {b.title}") for b in verifying))
-        if active:
-            output.subsection(output.paint("In progress", "cyan"))
-            print("\n".join(display_text(
-                                f"    {b.slug}: {b.title}"
-                                + (f", blocked: {b.get('blocked')}" if b.get("blocked") else ""))
-                            for b in active))
-        if view.can_start:
-            output.subsection(output.paint(f"Ready to start: {len(view.can_start)}", "dim"))
-            print("\n".join("  " + display_text(line) for line in view.can_start))
+        if has_items and not any(rows.values()):
+            print(f"  {output.mark('info')} No additional items; matching items shown above.")
+        for section, title, color in (
+                ("overdue", "Overdue", "yellow"),
+                ("today", "Due today", "yellow"),
+                ("upcoming", "Upcoming", "dim"),
+                ("verifying", "Awaiting your acceptance", "cyan"),
+                ("active", "In progress", "cyan"),
+                ("ready", f"Ready to start: {len(rows['ready'])}", "dim")):
+            if rows[section]:
+                output.subsection(output.paint(title, color))
+                print("\n".join("  " + display_text(line) for _, line in rows[section]))
         if report.errors:
             print()
             failed = True

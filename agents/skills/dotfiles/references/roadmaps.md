@@ -25,6 +25,11 @@ Ready-to-start items show their slug and title, even when there is no due or
 active work. Roadmaps without any of these items or errors appear under
 "Nothing needs attention".
 Task rows escape terminal control characters from roadmap metadata.
+Matching displayed entries across linked Git worktrees appear once; differing
+entries and worktree-specific errors stay visible. Worktrees without additional
+items say their matching items are shown above. If Git cannot identify the shared
+repository, the roadmaps stay separate. Check and sync visit each discovered
+worktree independently.
 
 For detailed validation, use `roadmaps --check .` or `roadmaps . --check`.
 Without paths, `roadmaps --check` checks the configured locations. It uses the

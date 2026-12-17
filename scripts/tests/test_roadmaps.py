@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,73 @@ class RoadmapsTests(unittest.TestCase):
                 f"---\n{front_matter}\n---\n# Item\n\n[Roadmap]({backlink})\n{body}")
         subprocess.run([PYTHON, str(SKILL), "sync", *options],
                        capture_output=True, text=True, check=True)
+
+    def make_worktree(self, source, target):
+        source = self.home / source
+        target = self.home / target
+        (source / ".git").rmdir()
+        subprocess.run(["git", "init", "-q", str(source)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(source), "worktree", "add", "--orphan",
+                        "-b", "other", str(target)], check=True, capture_output=True)
+        shutil.copy2(source / "ROADMAP.md", target / "ROADMAP.md")
+        shutil.copytree(source / "roadmap", target / "roadmap")
+
+    def test_worktree_overview_merges_only_identical_entries(self):
+        self.make_roadmap("repos/main", {
+            "shared": ("title: Shared\nstatus: active", ""),
+            "different": ("title: Main version\nstatus: active\ndue: 2026-10-20", ""),
+            "due": ("title: Due\nstatus: planned\ndue: 2026-10-20", ""),
+        })
+        self.make_worktree("repos/main", "repos/worktree")
+        self.make_roadmap("repos/independent", {
+            "shared": ("title: Shared\nstatus: active", ""),
+        })
+        item = self.home / "repos/worktree/roadmap/different.md"
+        item.write_text(item.read_text().replace("Main version", "Worktree version"))
+        subprocess.run([PYTHON, str(SKILL), "sync", "--root", str(item.parents[1])],
+                       check=True, capture_output=True)
+
+        result = self.run_roadmaps(str(self.home / "repos"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("    shared: Shared"), 2, result.stdout)
+        self.assertEqual(result.stdout.count("    due: overdue since 2026-10-20"), 1,
+                         result.stdout)
+        self.assertIn("    different: Main version", result.stdout)
+        self.assertIn("    different: Worktree version", result.stdout)
+        self.assertEqual(result.stdout.count("    different: overdue since 2026-10-20"),
+                         2, result.stdout)
+        self.assertIn("─ worktree  ~/repos/worktree ", result.stdout)
+
+    def test_identical_worktree_reports_no_additional_items_and_keeps_errors(self):
+        self.make_roadmap("repos/main", {"shared": ("title: Shared\nstatus: active", "")})
+        self.make_worktree("repos/main", "repos/worktree")
+        result = self.run_roadmaps(str(self.home / "repos"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("    shared: Shared"), 1, result.stdout)
+        self.assertIn("─ worktree  ~/repos/worktree ", result.stdout)
+        self.assertIn("No additional items; matching items shown above.", result.stdout)
+        self.assertNotIn("Nothing needs attention", result.stdout)
+
+        index = self.home / "repos/worktree/ROADMAP.md"
+        index.write_text(index.read_text() + "\n[Missing](missing.md)\n")
+        result = self.run_roadmaps(str(self.home / "repos"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("    shared: Shared"), 1, result.stdout)
+        self.assertIn("─ worktree  ~/repos/worktree ", result.stdout)
+        self.assertIn("run roadmaps --check ", result.stdout)
+
+    def test_worktree_validation_and_sync_remain_per_checkout(self):
+        self.make_roadmap("repos/main", {"shared": ("title: Shared\nstatus: planned", "")})
+        self.make_worktree("repos/main", "repos/worktree")
+        for name in ("main", "worktree"):
+            item = self.home / "repos" / name / "roadmap/shared.md"
+            item.write_text(item.read_text().replace("status: planned", "status: active"))
+        check = self.run_roadmaps("--check", str(self.home / "repos"))
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertEqual(check.stdout.count("generated lists are out of date"), 2, check.stdout)
+        sync = self.run_roadmaps("--sync", str(self.home / "repos"))
+        self.assertEqual(sync.returncode, 0, sync.stdout + sync.stderr)
+        self.assertEqual(sync.stdout.count("Updated ROADMAP.md."), 2, sync.stdout)
 
     def test_discovers_custom_locations_and_casing(self):
         layouts = [
@@ -424,6 +492,7 @@ class RoadmapsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("─ broken  ~/code/broken ", result.stdout)
         self.assertIn("  ✗ 1 error(s); run roadmaps --check ", result.stdout)
+        self.assertNotIn("No additional items; matching items shown above.", result.stdout)
         self.assertIn("Nothing needs attention: solo\n", result.stdout, "listed twice, shown once")
         self.assertIn("  • note: ~/gone: not a directory", result.stdout)
         self.assertNotIn("empty", result.stdout, "folders without roadmaps are skipped quietly")

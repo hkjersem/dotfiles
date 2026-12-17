@@ -47,12 +47,16 @@ without due or active work. Headings are yellow for overdue and due-today items,
 dimmed for upcoming and ready-to-start work, and cyan for current work
 (including acceptance). Pipes and `NO_COLOR` keep the output plain. Task rows
 escape terminal control characters from roadmap metadata.
+For linked Git worktrees, identical displayed entries are shown once; entries
+with different displayed details and worktree-specific errors remain visible.
+Worktrees without additional items say their matching items are shown above.
+If Git cannot identify a shared repository, the roadmaps remain separate.
 
 Use `roadmaps --check .` (or `roadmaps . --check`) to validate the current
 repository without changing files. `roadmaps --check` validates all configured
-locations. Check mode exits 1 for invalid or unreadable roadmaps, missing paths
-and paths without a managed roadmap. Progress appears only on a terminal;
-Ctrl+C stops the command without a traceback and exits 130.
+locations, including each worktree. Check mode exits 1 for invalid or unreadable
+roadmaps, missing paths and paths without a managed roadmap. Progress appears
+only on a terminal; Ctrl+C stops the command without a traceback and exits 130.
 
 Add `--strict` to check brief quality, for example `roadmaps --check --strict .`
 before handing work to an agent. It warns about missing summaries, acceptance
