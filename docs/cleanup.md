@@ -21,7 +21,8 @@ filesystem; concurrent activity and APFS snapshots mean it is not an exact
 measurement of space reclaimed by cleanup.
 Add `--older-than 7d` to select only targets whose own modification time and
 every descendant's modification time are older than that threshold
-(`m`, `h`, `d`, `w`). Symlink destinations are not inspected. Unreadable
+(`m`, `h`, `d`, `w`, combinable largest first as in `1d12h`). Symlink
+destinations are not inspected. Unreadable
 metadata aborts cleanup, and selected ages are rechecked after confirmation.
 This needs additional metadata scans. Age does not prove a target is unused;
 stop builds and other writers first, since the scan and deletion are not atomic.
@@ -100,7 +101,8 @@ incomplete inspection and gives the equivalent `--verbose` command.
 
 Without `--older-than`, all dated chats match. With it, dates strictly before
 the cutoff qualify; unknown or invalid dates are counted separately and never
-classified as old. Durations use `m`, `h`, `d` or `w`.
+classified as old. Durations use `m`, `h`, `d` or `w`, combinable largest
+first (`1d12h`).
 
 Add `--verbose` for individual matches in a date/provider/project/title table,
 with full session IDs, date sources and observed flags underneath. Unknown dates
@@ -403,7 +405,8 @@ clean-docker --only stopped-containers --older-than 30d --dry-run
 clean-docker --context colima --builder colima --only build-cache
 ```
 
-`--older-than` uses `m`, `h`, `d` or `w`: build-cache age means last use, while
+`--older-than` uses `m`, `h`, `d` or `w`, combinable largest first (`1d12h`):
+build-cache age means last use, while
 image and container age mean creation, not last use or when a container stopped.
 Containerd-backed image stores use local image-record creation, so a recently
 pulled old image may be retained. Without the flag, all eligible data in the

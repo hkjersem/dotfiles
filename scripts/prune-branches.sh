@@ -52,7 +52,7 @@ Options:
                    merged branches in repositories without a remote
   --include-detached Also remove clean detached linked worktrees whose commit is
                    confirmed on a remote, or in the local default branch
-  --older-than AGE Retain recent tips/worktrees (e.g. 24h, 7d); includes descendants outside .git
+  --older-than AGE Retain recent tips/worktrees (e.g. 24h, 7d, 1d12h); includes descendants outside .git
   --no-fetch       Use existing remote-tracking refs (requires --dry-run)
   --depth N        Directory depth to search for repositories (default: 4)
   --stale-after AGE Report never-pushed or untracked branches older than AGE (default: 90d)
@@ -85,7 +85,9 @@ while [[ $# -gt 0 ]]; do
       SB_INCLUDE_DETACHED=true
       shift ;;
     --older-than)
-      [[ $# -ge 2 && "$2" =~ ^[0-9]+[mhdw]$ ]] || { echo "Error: --older-than requires e.g. 24h, 7d or 2w." >&2; exit 2; }
+      if [[ $# -lt 2 ]] || ! is_age "$2"; then
+        echo "Error: --older-than requires e.g. 24h, 7d, 2w or 1d12h." >&2; exit 2
+      fi
       # shellcheck disable=SC2034  # read by lib/stale-branches.sh
       SB_OLDER_THAN=$2
       shift 2 ;;

@@ -1234,11 +1234,17 @@ class FilesTests(unittest.TestCase):
                     FILES.main(args)
                 self.assertEqual(caught.exception.code, 0)
         for args in ([], ["unknown"], ["large", "--min", "wat"], ["changed", "--since", "week"],
+                     ["changed", "--since", "15m2h"], ["changed", "--since", "1h1h"],
                      ["large", "--limit", "-1"], ["count", "--rec"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as caught:
                     FILES.main(args)
                 self.assertEqual(caught.exception.code, 2)
+
+    def test_ages_combine_units_largest_first(self):
+        for value, seconds in (("2h15m", 8100), ("1w2d3h4m", 788640), ("1d12h", 129600), ("0m", 0)):
+            with self.subTest(value=value):
+                self.assertEqual(FILES.age_arg(value), seconds)
 
     def test_cli_escapes_control_characters_and_refuses_symlink_root(self):
         (self.root / "line\nbreak").touch()

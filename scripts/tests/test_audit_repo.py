@@ -825,6 +825,16 @@ class AuditRepoTests(unittest.TestCase):
         result = self.run_audit("--since", "7d", "--no-package-manager")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(any("--since=604800 seconds ago" in args for args in self.calls("git")))
+        result = self.run_audit("--since", "1d12h", "--no-package-manager")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any("--since=129600 seconds ago" in args for args in self.calls("git")))
+        result = self.run_audit("--since", "15m2h", "--no-package-manager")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid --since duration", result.stderr)
+        for typo in ("2h15", "2h 15m", " 2h15m", "2h15m "):
+            result = self.run_audit("--since", typo, "--no-package-manager")
+            self.assertEqual(result.returncode, 2, typo)
+            self.assertIn("invalid --since duration", result.stderr)
 
     def test_inactive_months_are_included_in_velocity(self):
         today = datetime.date.today()

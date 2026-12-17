@@ -19,12 +19,13 @@ class DurationArgumentTests(unittest.TestCase):
         script = ('source "$1/scripts/package-manager/_update-lib.sh"; '
                   '_parse_args --cooldown "$2"; printf "%s" "$COOLDOWN_MINUTES"')
         for value, expected in (("30m", "30"), ("24h", "1440"), ("7d", "10080"),
-                                ("2w", "20160"), ("0", "0"), ("0d", "0"), ("07d", "10080")):
+                                ("2w", "20160"), ("0", "0"), ("0d", "0"), ("07d", "10080"),
+                                ("2h15m", "135"), ("1w2d3h4m", "13144")):
             result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), value],
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected)
-        for value in ("7", "-7d", "1.5d", "week"):
+        for value in ("7", "-7d", "1.5d", "week", "15m2h", "1h1h", "2h15", "2h 15m"):
             result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), value],
                                     text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)

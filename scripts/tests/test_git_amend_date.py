@@ -421,7 +421,8 @@ class AmendDateTests(unittest.TestCase):
         self.assertEqual((self.work / "file").read_text(), "unstaged change")
 
     def test_duration_is_ago_from_now_and_shared_units_are_supported(self):
-        for age, seconds in (("30m", 1800), ("2h", 7200), ("1d", 86400), ("2w", 1209600)):
+        for age, seconds in (("30m", 1800), ("2h", 7200), ("1d", 86400), ("2w", 1209600),
+                             ("2h15m", 8100)):
             with self.subTest(age=age):
                 start = int(time.time())
                 self.run_amend(age)
@@ -485,7 +486,8 @@ class AmendDateTests(unittest.TestCase):
             self.run_amend("1d", answer=answer)
             self.assertEqual(self.git("rev-parse", "HEAD"), old)
         for args, status in (
-            ((), 2), (("1",), 2), (("1y",), 2), (("--shift", "tomorrow"), 2),
+            ((), 2), (("1",), 2), (("1y",), 2), (("2h15",), 2), (("15m2h",), 2), (("2h 15m",), 2), ((" 2h15m",), 2), (("2h15m ",), 2),
+            (("--shift", "tomorrow"), 2),
             (("--relative", "tomorrow"), 2), (("--relative", "--shift", "1h"), 2),
             (("--shift", "999999999d"), 2), (("not a date",), 1),
             (("--unknown",), 2), (("--shift", "1d", "HEAD", "extra"), 2),

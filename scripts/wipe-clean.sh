@@ -20,7 +20,7 @@ confirm.
 Options:
   -n, --dry-run  Show the cleanup plan without prompting or deleting
   --sort ORDER  Preview order: path (default) or size (largest first)
-  --older-than AGE  Only targets with no modification within AGE (e.g. 24h, 7d, 2w), including descendants
+  --older-than AGE  Only targets with no modification within AGE (e.g. 24h, 7d, 1d12h), including descendants
   -h, --help  Show this help
 
 {examples}
@@ -30,6 +30,8 @@ EOF
 for arg in "$@"; do
     case "$arg" in -h|--help) show_help; exit 0 ;; esac
 done
+# shellcheck source=lib/pm-utils.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/pm-utils.sh"
 sort_order=path
 dry_run=false
 older_than=""
@@ -45,8 +47,8 @@ while [[ $# -gt 0 ]]; do
             sort_order=$2
             shift 2 ;;
         --older-than)
-            if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+[mhdw]$ ]]; then
-                echo "Error: --older-than requires an age such as 30m, 24h, 7d or 2w." >&2
+            if [[ $# -lt 2 ]] || ! is_age "$2"; then
+                echo "Error: --older-than requires an age such as 30m, 24h, 7d, 2w or 2h15m." >&2
                 exit 2
             fi
             older_than=$2

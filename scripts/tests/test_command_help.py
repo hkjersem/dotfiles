@@ -624,6 +624,8 @@ zpty -d z
                 self.assertEqual("0" in offered, command == "pmu", offered)
                 numbered = self.complete([command], suffix + "14")[command]
                 self.assertTrue({"14m", "14h", "14d", "14w"}.issubset(numbered), numbered)
+                self.assertEqual(self.complete([command], suffix + "1d12")[command], {"1d12h", "1d12m"})
+                self.assertFalse(self.complete([command], suffix + "15m2")[command])
 
     def test_flags_are_completed_from_help(self):
         offered = self.complete(script_commands())

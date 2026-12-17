@@ -13,8 +13,9 @@ Usage: git amend-date <age | date> [commit]
 
 {summary}
 
-An age is a non-negative integer with m, h, d or w (minutes, hours, days,
-weeks). A day is exactly 24 hours. Bare ages mean ago from now; --shift
+An age is one or more non-negative integers with m, h, d or w (minutes, hours,
+days, weeks), largest unit first and each unit once, e.g. 2h15m or 1d12h.
+A day is exactly 24 hours. Bare ages mean ago from now; --shift
 subtracts from each existing date independently. Explicit dates use Git's
 date parser, e.g. "2026-10-30T12:00:00+01:00".
 --relative sets both dates to the first parent's committer date plus the age,
@@ -85,8 +86,9 @@ if seconds=$(parse_age_seconds "$1"); then
   fi
   exec python3 "$SCRIPT_DIR/git-amend-date.py" "$mode" "$seconds" "$commit"
 fi
-if [[ $mode != --ago-seconds || $1 =~ ^[0-9]+[[:alpha:]]?$ ]]; then
-  echo "Error: use an age such as 30m, 1h, 1d or 2w." >&2
+age_like='^[[:space:]]*([0-9]+[[:alpha:]][[:space:]]*)*[0-9]+[[:alpha:]]?[[:space:]]*$'
+if [[ $mode != --ago-seconds || $1 =~ $age_like ]]; then
+  echo "Error: use an age such as 30m, 1h, 1d, 2w or 2h15m." >&2
   exit 2
 fi
 exec python3 "$SCRIPT_DIR/git-amend-date.py" --date "$1" "$commit"

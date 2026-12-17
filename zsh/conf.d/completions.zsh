@@ -15,10 +15,13 @@ compdef _gnu_generic $dotfiles_commands
 # Durations, shared by commands that take an age
 
 _dotfiles_age() {
-  local number=$PREFIX
+  local unit label
   local -a ages
-  if [[ -n $number && $number != *[^0-9]* ]]; then
-    ages=("$number""m:Minutes" "$number""h:Hours" "$number""d:Days" "$number""w:Weeks")
+  if [[ $PREFIX == *[0-9] ]]; then
+    # Offer only the units that may follow what is typed: largest first, each once.
+    for unit label in m Minutes h Hours d Days w Weeks; do
+      [[ $PREFIX$unit == (<->w|)(<->d|)(<->h|)(<->m|) ]] && ages+=("$PREFIX$unit:$label")
+    done
   else
     ages=('30m:30 minutes' '1h:1 hour' '24h:24 hours' '7d:7 days'
           '14d:14 days' '30d:30 days' '90d:90 days' '2w:2 weeks')
@@ -26,7 +29,7 @@ _dotfiles_age() {
   if [[ ${1:-} == cooldown && ( -z $PREFIX || $PREFIX == 0 ) ]]; then
     ages+=('0:Disable cooldown')
   fi
-  _describe 'duration (m minutes, h hours, d days, w weeks)' ages
+  _describe 'duration (m minutes, h hours, d days, w weeks; combine as 2h15m)' ages
 }
 
 _dotfiles_duration_flags() {

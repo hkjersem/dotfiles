@@ -90,7 +90,7 @@ Options:
   -y, --yes          Skip confirmation prompt
   -f, --force        Check all exact pins directly via npm
   -m, --major        Allow major version bumps
-  --cooldown AGE     Override cooldown (e.g. 24h, 7d; 0 disables)
+  --cooldown AGE     Override cooldown (e.g. 24h, 7d, 1d12h; 0 disables)
   --actions          Update GitHub Actions instead of packages (pnpm 12.7+)
   -h, --help         Show this help
 

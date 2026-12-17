@@ -254,10 +254,14 @@ class PruneBranchesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("age metadata unreadable", result.stdout)
         self.assertIn("candidate", self.branches())
-        for args in (("--older-than",), ("--older-than", "-7d"), ("--older-than", "bad")):
+        for args in (("--older-than",), ("--older-than", "-7d"), ("--older-than", "bad"),
+                     ("--older-than", "15m2h")):
             result = self.run_prune(*args)
             self.assertEqual(result.returncode, 2)
             self.assertIn("Error:", result.stderr)
+        for age in ("1d12h", "000000001d"):
+            result = self.run_prune("--dry-run", "--older-than", age)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_branch_age_is_rechecked_before_apply(self):
         self.env.update(GIT_AUTHOR_DATE="2020-01-01T00:00:00", GIT_COMMITTER_DATE="2020-01-01T00:00:00")

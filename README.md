@@ -198,7 +198,8 @@ git whoami
 `git amend-date --relative 30m` sets both dates to 30 minutes after the first
 parent's committer date, using its time zone and the seconds when the command
 started. It requires a parent; `0m` can produce a date earlier than the parent.
-It reuses the `m`, `h`, `d`, `w` duration syntax and zsh completion, and also
+It reuses the `m`, `h`, `d`, `w` duration syntax (combinable, largest unit
+first, as in `2h15m`) and zsh completion, and also
 accepts a quoted explicit Git date. Append a hash or revision, such as
 `git amend-date 1d HEAD~1`, to change an older commit: descendants on the current
 branch get new parent hashes but keep their dates; other branches stay put.

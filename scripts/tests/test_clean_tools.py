@@ -358,7 +358,11 @@ exec "{sys.executable}" "$@"
         cancelled = self.run_script("wipe-clean.sh", "--older-than", "7d", answers="n\n")
         self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
         self.assertIn("build", cancelled.stdout)
-        for args in (("--older-than",), ("--older-than", "-7d"), ("--older-than", "garbage")):
+        combined = self.run_script("wipe-clean.sh", "--older-than", "6d23h59m", answers="n\n")
+        self.assertEqual(combined.returncode, 0, combined.stderr)
+        self.assertIn("build", combined.stdout)
+        for args in (("--older-than",), ("--older-than", "-7d"), ("--older-than", "garbage"),
+                     ("--older-than", "15m2h")):
             result = self.run_script("wipe-clean.sh", *args, answers="y\n")
             self.assertEqual(result.returncode, 2)
             self.assertIn("Error:", result.stderr)

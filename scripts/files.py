@@ -120,7 +120,7 @@ def parser():
                "  --logical  Use logical file lengths instead of allocated bytes for large and sizes\n"
                "  --cached  Reuse the last sizes snapshot (expires after 24 hours); never rescan\n"
                "  --include-configured  Also query installed tools for global cache paths (caches only)\n"
-               "  --since AGE  Modification age for changed (m, h, d, w)\n"
+               "  --since AGE  Modification age for changed (m, h, d, w; e.g. 2h15m)\n"
                "  --older-than AGE  No modification within AGE for leftovers, including descendants\n"),
     )
     commands = result.add_subparsers(dest="command", required=True)

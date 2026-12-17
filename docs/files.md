@@ -20,7 +20,7 @@ results keep explicit `File` and `Folder` labels. Redirected output and
 |---|---|
 | `files count -r` | Separate totals for files, folders, symlinks and other entries; excludes the root itself |
 | `files large -r --min 100M` | Largest by allocated bytes; `--logical` uses full file lengths; size suffixes use powers of 1024 |
-| `files changed -r --since 7d` | Files by modification time, newest first, with Norwegian timestamps; ages accept `m`, `h`, `d`, `w` |
+| `files changed -r --since 7d` | Files by modification time, newest first, with Norwegian timestamps; ages accept `m`, `h`, `d`, `w`, combinable as `2h15m` |
 | `files sizes` | Allocated file bytes per child folder, including its subfolders |
 | `files empty -r` | Zero-byte files and genuinely empty folders, not folders made empty by exclusions |
 | `files types -r` | Counts and bytes by final extension, case-insensitive; dotfiles without a suffix have no extension |

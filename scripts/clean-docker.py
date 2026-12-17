@@ -207,7 +207,7 @@ def parser():
     cli.add_argument("--only", metavar="NAMES",
                      help="comma-separated " + ",".join(CLEANERS) + "; required for cleanup")
     cli.add_argument("--older-than", metavar="AGE",
-                     help="retain recent data (30m, 24h, 7d, 2w); cache last use, image/container creation")
+                     help="retain recent data (30m, 24h, 7d, 2w, 1d12h); cache last use, image/container creation")
     cli.add_argument("--context", help="Docker context; defaults to the current context")
     cli.add_argument("--builder", help="Buildx builder for build-cache; defaults to the context name")
     mode = cli.add_mutually_exclusive_group()
