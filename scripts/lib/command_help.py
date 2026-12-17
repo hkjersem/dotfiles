@@ -155,6 +155,8 @@ COMMANDS = (
              "clean-agents --chats --agent codex --verbose",
              "clean-agents --dry-run --only copilot-chats --older-than 30d",
              "clean-agents --dry-run --only copilot-chats --older-than 30d --project .",
+             "clean-agents --dry-run --only copilot-chats --older-than 30d --context personal",
+             "clean-agents --chats --folders --missing-folder",
              "clean-agents --only codex-chats --older-than 30d",
              "clean-agents --dry-run", "clean-agents --only copilot-packages",
              "clean-agents --dry-run --keep-version 1.0.104"), True,

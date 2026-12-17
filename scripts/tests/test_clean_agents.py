@@ -299,24 +299,20 @@ class PackagePlanTests(unittest.TestCase):
 
         for version in ("1.0.1", "1.0.2", "1.0.3"):
             self.package(version)
-        for args, confirm in ((("--dry-run",), True), (("--only", "copilot-packages"), False),
-                              (("--only", "copilot-packages", "--keep-version", "1.0.1"), True)):
+        for args, confirm in ((("--dry-run",), True), (("--only", "copilot-packages"), False)):
             with patch.object(AGENTS, "require_offline"), \
                     patch.object(AGENTS, "confirm_cleanup", return_value=confirm):
                 self.assertEqual(self.invoke(*args)[0], 0)
             self.assertEqual(outcomes(), [])
-        # A version in use through COPILOT_CLI_VERSION is kept without narrowing the run.
+        # Keeping an older version with --keep-version still counts as a run.
         with patch.object(AGENTS, "require_offline"), \
-                patch.object(AGENTS, "confirm_cleanup", return_value=True), \
-                patch.dict(os.environ, {"COPILOT_CLI_VERSION": "1.0.1"}):
-            self.assertEqual(self.invoke("--only", "copilot-packages")[0], 0)
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            self.assertEqual(self.invoke("--only", "copilot-packages", "--keep-version", "1.0.1")[0], 0)
         self.assertEqual(outcomes(), ["empty"])
-        # Pinning a version that is kept anyway does not narrow the run either.
-        for extra in (("--keep-version", "1.0.3"), ()):
-            with patch.object(AGENTS, "require_offline"), \
-                    patch.object(AGENTS, "confirm_cleanup", return_value=True):
-                self.assertEqual(self.invoke("--only", "copilot-packages", *extra)[0], 0)
-        self.assertEqual(outcomes(), ["empty", "completed", "empty"])
+        with patch.object(AGENTS, "require_offline"), \
+                patch.object(AGENTS, "confirm_cleanup", return_value=True):
+            self.assertEqual(self.invoke("--only", "copilot-packages")[0], 0)
+        self.assertEqual(outcomes(), ["empty", "completed"])
 
     def test_changed_plan_or_new_user_after_confirmation_prevents_deletion(self):
         oldest = self.package("1.0.1")
@@ -548,11 +544,12 @@ class ChatCleanupTests(unittest.TestCase):
         self.state.mkdir(parents=True)
 
     def chat(self, number, client="github/cli", last="github/cli", updated=OLD, extra="", files=(), events=b"{}\n",
-             cwd=None):
+             cwd=None, state=None):
         session = f"00000000-0000-4000-8000-{number:012d}"
-        folder = self.state / session
+        folder = (state or self.state) / session
         folder.mkdir()
-        lines = [f"cwd: {cwd or f'/work/{number}'}", f"updated_at: {updated}", f"client_name: {client}"]
+        lines = ([f"cwd: {cwd or f'/work/{number}'}"] if cwd != "" else []) + [
+            f"updated_at: {updated}", f"client_name: {client}"]
         if last:
             lines.append(f"last_client_name: {last}")
         (folder / "workspace.yaml").write_text("\n".join(lines) + "\n" + extra)
@@ -561,6 +558,22 @@ class ChatCleanupTests(unittest.TestCase):
         for name in files:
             (folder / name).write_text("")
         return session
+
+    def work_mac(self):
+        """Switch this fixture to a work Mac with a clean home; returns the clean home's session-state."""
+        profile = self.root / ".config/dotfiles/profile"
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text("work\n")
+        clean = self.root / ".local/share/dotfiles/copilot-clean/session-state"
+        clean.mkdir(parents=True)
+        return clean
+
+    def record(self, number, session, home=None):
+        """A terminal restoration record; without a home it predates homes, as older records do."""
+        directory = self.root / ".local/state/agent-sessions"
+        directory.mkdir(parents=True, exist_ok=True)
+        lines = ["/project", "copilot", "", "4242", "START", session, "copilot"] + (["", str(home)] if home else [])
+        (directory / f"00000000-0000-4000-9000-{number:012d}").write_text("\n".join(lines) + "\n")
 
     def plan(self, include=()):
         warnings = []
@@ -669,6 +682,235 @@ class ChatCleanupTests(unittest.TestCase):
         self.assertNotIn(nested, stdout)
         self.assertIn("/work/10", stdout)
 
+    def test_chats_newer_than_the_cutoff_are_counted_within_the_filters(self):
+        recent = "2099-01-01T00:00:00.000Z"
+        self.chat(1, updated=recent)
+        self.chat(2, cwd="/work/1/app", updated=recent, client="vscode")
+        self.chat(3, cwd="/work/2", updated=recent)
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                      "--project", "/work/1")
+        self.assertEqual(code, 0)
+        self.assertIn("No older chats qualify. 2 matching chat(s) are newer than the cutoff.", stdout)
+        self.assertIn("Selected: 0; kept: 0; newer than the cutoff: 2.", stdout)
+        Chat = AGENTS.chat_cleanup.codex_chats.__globals__["Chat"]
+        chats = [Chat("codex", name, "/p", name, 4070908800.0, "fixture", flags)
+                 for name, flags in (("new", ""), ("archived", "archived"))]
+        with patch.object(AGENTS.chat_cleanup, "codex_chats", return_value=chats):
+            code, stdout, _ = self.invoke("--dry-run", "--only", "codex-chats", "--older-than", "1d")
+        self.assertEqual(code, 0)
+        self.assertIn("Selected: 0; kept: 0; newer than the cutoff: 1.", stdout)
+
+    def test_work_mac_plans_and_deletes_each_home_through_its_own_runtime(self):
+        clean = self.work_mac()
+        label = AGENTS.chat_cleanup.copilot_homes.label
+        work_old, clean_old = self.chat(1), self.chat(2, state=clean)
+        self.chat(3, state=clean, updated="2099-01-01T00:00:00.000Z")
+        clean_busy = self.chat(4, state=clean, files=("inuse.1.lock",))
+        shared, legacy = self.chat(5), self.chat(6)
+        self.chat(5, state=clean)
+        self.chat(6, state=clean)
+        # A record for the same ID protects only the chat in the record's home; an older record means ~/.copilot.
+        self.record(1, shared, home=clean.parent)
+        self.record(2, legacy)
+        warnings = []
+        selected, kept = AGENTS.chat_cleanup.copilot_plan(1770000000, set(), warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual({(label(c.home), c.session) for c in selected},
+                         {("work", work_old), ("work", shared), ("clean", clean_old), ("clean", legacy)})
+        self.assertEqual({(label(c.home), c.session): c.reasons for c in kept},
+                         {("clean", clean_busy): ("in use (lock present)",),
+                          ("clean", shared): ("terminal restoration record",),
+                          ("work", legacy): ("terminal restoration record",)})
+        code, stdout, _ = self.invoke("--chats", "--agent", "copilot", "--older-than", "1d", "--verbose")
+        self.assertEqual(code, 0, stdout)
+        self.assertIn("By home: work 3 matching of 3, clean 4 matching of 5.", stdout)
+        self.assertEqual(stdout.count("Home: clean"), 4)
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d")
+        self.assertEqual(code, 0, stdout)
+        self.assertRegex(stdout, r"Activity +Home +Project")
+        self.assertIn("By home: work 2 selected, 1 kept, clean 2 selected, 2 kept.", stdout)
+        calls = []
+
+        def rpc(runtime, action, ids, home):
+            calls.append((action, label(home), tuple(sorted(ids))))
+            if action == "delete":
+                for session in ids:
+                    shutil.rmtree(home / "session-state" / session)
+            return {"inUse": [], "freedBytes": {}}
+
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
+                patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            code, stdout, _ = self.invoke("--only", "copilot-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 0, stdout)
+        work_ids, clean_ids = tuple(sorted((work_old, shared))), tuple(sorted((clean_old, legacy)))
+        self.assertEqual(sorted(calls), [("check", "clean", clean_ids), ("check", "work", work_ids),
+                                         ("delete", "clean", clean_ids), ("delete", "work", work_ids)])
+        self.assertTrue((clean / shared).is_dir() and (self.state / legacy).is_dir())
+        self.assertFalse((self.state / shared).exists() or (clean / legacy).exists())
+        copies = {trash.name.rsplit(" ", 2)[0]: sorted(child.name for child in trash.iterdir())
+                  for trash in (self.root / ".Trash").iterdir()}
+        self.assertEqual(copies, {"clean-agents copilot": list(work_ids),
+                                  "clean-agents copilot-clean": list(clean_ids)})
+        self.assertIn("back to ~/.local/share/dotfiles/copilot-clean/session-state.", stdout)
+        self.assertIn("back to ~/.copilot/session-state.", stdout)
+
+    def test_later_home_is_rechecked_before_its_chats_are_deleted(self):
+        clean = self.work_mac()
+        work_old, clean_old = self.chat(1), self.chat(2, state=clean)
+        calls = []
+
+        def rpc(runtime, action, ids, home):
+            calls.append((action, AGENTS.chat_cleanup.copilot_homes.label(home)))
+            if action == "delete":
+                for session in ids:
+                    shutil.rmtree(home / "session-state" / session)
+                # While the work home is cleaned up, the clean home's chat gains a terminal record.
+                self.record(1, clean_old, home=clean.parent)
+            return {"inUse": [], "freedBytes": {}}
+
+        with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
+                patch.object(AGENTS, "newest_runtime", return_value=self.root):
+            code, stdout, _ = self.invoke("--only", "copilot-chats", "--older-than", "1d", confirm=True)
+        self.assertEqual(code, 1, stdout)
+        self.assertEqual(calls, [("check", "work"), ("check", "clean"), ("delete", "work")])
+        self.assertFalse((self.state / work_old).exists())
+        self.assertTrue((clean / clean_old).is_dir())
+        self.assertIn("clean home chats changed or could not be rechecked", stdout)
+
+    def test_include_session_refuses_an_id_found_in_both_homes(self):
+        clean = self.work_mac()
+        named = self.chat(1, extra="user_named: true\n")
+        self.chat(1, state=clean, extra="user_named: true\n")
+        code, stdout, stderr = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                           "--include-session", named)
+        self.assertEqual(code, 1, stdout)
+        self.assertIn("more than one Copilot home", stderr)
+        self.assertNotIn("ID: ", stdout)
+        code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d", "--verbose")
+        self.assertEqual(code, 0, stdout)
+        self.assertIn(f"clean  {named}", stdout)
+
+    def test_personal_profile_and_exported_home_keep_one_home(self):
+        clean = self.work_mac()
+        work_old = self.chat(1)
+        self.chat(2, state=clean)
+        exported = self.root / "exported/session-state"
+        exported.mkdir(parents=True)
+        other = self.chat(3, state=exported)
+        for profile, env, expected in (("personal", {}, work_old),
+                                       ("work", {"COPILOT_HOME": str(exported.parent)}, other)):
+            (self.root / ".config/dotfiles/profile").write_text(profile + "\n")
+            for args in (("--dry-run", "--only", "copilot-chats", "--older-than", "1d", "--verbose"),
+                         ("--chats", "--agent", "copilot", "--older-than", "1d", "--verbose")):
+                with self.subTest(profile=profile, args=args), patch.dict(os.environ, env):
+                    code, stdout, _ = self.invoke(*args)
+                    self.assertEqual(code, 0, stdout)
+                    self.assertEqual(re.findall(r"00000000-0000-4000-8000-\d+", stdout), [expected])
+                    self.assertNotIn("By home", stdout)
+                    self.assertNotIn("Home", stdout)
+
+    def test_context_selects_chats_by_start_folder_for_every_agent(self):
+        import sqlite3
+        clean = self.work_mac()
+        work_repo, personal_repo = self.root / "repos/work", self.root / "repos/mine"
+        for repo in (work_repo, personal_repo):
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(work_repo), "config", "dotfiles.context", "work"], check=True)
+        (self.root / ".config/dotfiles/folder-contexts").write_text("work /gone/work\n")
+        in_work_repo = self.chat(1, cwd=str(work_repo))
+        clean_work = self.chat(2, state=clean, cwd=str(work_repo))
+        personal = self.chat(3, state=clean, cwd=str(personal_repo))
+        gone_work = self.chat(4, cwd="/gone/work/app")
+        # A deleted folder no rule covers, and a chat without a folder, match neither context.
+        self.chat(5, cwd="/gone/other")
+        self.chat(6, cwd="")
+
+        def selected(*args):
+            code, stdout, _ = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                          "--verbose", *args)
+            self.assertEqual(code, 0, stdout)
+            return set(re.findall(r"ID: (\S+)", stdout)), stdout
+
+        found, stdout = selected("--context", "work")
+        self.assertEqual(found, {in_work_repo, clean_work, gone_work})
+        self.assertIn("context: work folders", stdout)
+        self.assertEqual(selected("--context", "personal")[0], {personal})
+        self.assertEqual(selected("--context", "work", "--project", "/gone")[0], {gone_work})
+        project = self.root / ".claude/projects/p"
+        project.mkdir(parents=True)
+        (project / "sessions-index.json").write_text(json.dumps({"entries": [
+            {"sessionId": "claude-work", "modified": self.OLD, "projectPath": str(work_repo),
+             "summary": "Claude work"},
+            {"sessionId": "claude-other", "modified": self.OLD, "projectPath": "/gone/other",
+             "summary": "Claude other"}]}))
+        (self.root / ".codex").mkdir()
+        with contextlib.closing(sqlite3.connect(self.root / ".codex/state_5.sqlite")) as db, db:
+            db.execute("CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, archived INTEGER)")
+            db.executemany("INSERT INTO threads VALUES (?,?,?,?,0)",
+                           [("codex-work", "/gone/work", "Codex work", 1767225600),
+                            ("codex-personal", str(personal_repo), "Codex personal", 1767225600)])
+        code, stdout, _ = self.invoke("--chats", "--older-than", "1d", "--context", "work", "--verbose")
+        self.assertEqual(code, 0, stdout)
+        for title in ("Claude work", "Codex work"):
+            self.assertIn(title, stdout)
+        for title in ("Claude other", "Codex personal"):
+            self.assertNotIn(title, stdout)
+        self.assertIn("clean-agents --chats --older-than 1d --context work --verbose",
+                      self.invoke("--chats", "--older-than", "1d", "--context", "work")[1])
+
+    def test_missing_folder_selects_deleted_and_unrecorded_start_folders(self):
+        here = self.root / "repos/here"
+        subprocess.run(["git", "init", "-q", str(here)], check=True)
+        (self.root / ".config/dotfiles/folder-contexts").parent.mkdir(parents=True, exist_ok=True)
+        (self.root / ".config/dotfiles/folder-contexts").write_text("work /gone/work\n")
+        self.chat(1, cwd=str(here))
+        gone = {self.chat(2, cwd="/gone/other"), self.chat(3, cwd="/gone/other")}
+        unrecorded = self.chat(4, cwd="")
+        gone_work = self.chat(5, cwd="/gone/work/app")
+        self.chat(6, cwd="relative")
+
+        def selected(*args):
+            code, stdout, stderr = self.invoke("--dry-run", "--only", "copilot-chats", "--older-than", "1d",
+                                               "--verbose", *args)
+            return code, set(re.findall(r"ID: (\S+)", stdout)), stdout + stderr
+
+        code, found, stdout = selected("--missing-folder")
+        self.assertEqual((code, found), (0, gone | {unrecorded, gone_work}), stdout)
+        self.assertIn("missing start folders", stdout)
+        self.assertEqual(selected("--missing-folder", "--context", "work")[1], {gone_work})
+        real_stat = os.stat
+
+        def denied(path, *args, **kwargs):
+            if str(path) in ("/gone/other", "/gone/work/app"):
+                raise PermissionError(1, "Operation not permitted", path)
+            return real_stat(path, *args, **kwargs)
+
+        # A folder that cannot be checked is never taken for a deleted one.
+        with patch("os.stat", side_effect=denied):
+            code, found, output = selected("--missing-folder")
+        self.assertEqual((code, found), (1, set()))
+        self.assertIn("Folder status unavailable", output)
+        # --context too: an unreadable folder must not fall back to the rule for deleted folders.
+        with patch("os.stat", side_effect=denied):
+            code, found, output = selected("--context", "work")
+        self.assertEqual((code, found), (1, set()))
+        self.assertIn("folder status unavailable", output)
+
+        code, stdout, _ = self.invoke("--chats", "--older-than", "1d", "--folders")
+        self.assertEqual(code, 0, stdout)
+        rows = [line.split() for line in stdout.splitlines()
+                if re.match(r"\s+\d+\s+\d\d\.\d\d\.\d{4}\s", line)]
+        self.assertEqual([" ".join(row[4:]) if row[3] != "missing," else " ".join(row[5:]) for row in rows],
+                         ["/gone/other", "/gone/work/app", "relative (relative)",
+                          str(here).replace(str(self.root), "~"), "(not recorded)"])
+        self.assertEqual([row[0] for row in rows], ["2", "1", "1", "1", "1"])
+        self.assertEqual([row[3] for row in rows], ["missing", "missing,", "unclassified", "personal", "missing"])
+        self.assertIn("missing, work", stdout)
+        self.assertIn("Start folders: 5.", stdout)
+        self.assertNotIn("ID: ", stdout)
+        self.assertIn("clean-agents --chats --missing-folder --verbose",
+                      self.invoke("--chats", "--missing-folder")[1])
+
     def test_incomplete_inspection_changes_nothing(self):
         self.chat(1)
         broken = self.state / "00000000-0000-4000-8000-000000000099"
@@ -682,7 +924,7 @@ class ChatCleanupTests(unittest.TestCase):
         deleted, busy, raced, silent = self.chat(1), self.chat(2), self.chat(3), self.chat(4)
         calls = []
 
-        def rpc(runtime, action, ids):
+        def rpc(runtime, action, ids, home):
             calls.append((action, list(ids)))
             if action == "check":
                 return {"inUse": [busy], "freedBytes": {}}
@@ -721,7 +963,7 @@ class ChatCleanupTests(unittest.TestCase):
     def test_cancel_or_changed_plan_deletes_nothing(self):
         session = self.chat(1)
         rpc = patch.object(AGENTS.chat_cleanup, "copilot_rpc",
-                           side_effect=lambda runtime, action, ids: {"inUse": [], "freedBytes": {}}
+                           side_effect=lambda runtime, action, ids, home: {"inUse": [], "freedBytes": {}}
                            if action == "check" else self.fail("deleted"))
         with rpc, patch.object(AGENTS, "newest_runtime", return_value=self.root):
             self.assertEqual(self.invoke("--only", "copilot-chats", "--older-than", "1d")[0], 0)
@@ -741,13 +983,13 @@ class ChatCleanupTests(unittest.TestCase):
         self.assertTrue((self.state / session).is_dir())
         self.assertFalse((self.root / ".Trash").exists())
 
-    def test_confirmed_unnarrowed_chat_cleanup_is_recorded(self):
+    def test_confirmed_chat_cleanup_is_recorded_also_when_filtered(self):
         log = self.root / ".local/state/dotfiles/runs.jsonl"
 
         def outcomes():
             return [json.loads(line)["outcome"] for line in log.read_text().splitlines()] if log.exists() else []
 
-        def rpc(runtime, action, ids):
+        def rpc(runtime, action, ids, home):
             if action == "delete":
                 for session in ids:
                     shutil.rmtree(self.state / session)
@@ -757,17 +999,15 @@ class ChatCleanupTests(unittest.TestCase):
         command = ("--only", "copilot-chats", "--older-than", "1d")
         with patch.object(AGENTS.chat_cleanup, "copilot_rpc", side_effect=rpc), \
                 patch.object(AGENTS, "newest_runtime", return_value=self.root):
-            for args, confirm in (((*command, "--dry-run"), True), (command, False),
-                                  ((*command, "--project", "/work/1"), True)):
+            for args, confirm in (((*command, "--dry-run"), True), (command, False)):
                 with self.subTest(args=args, confirm=confirm):
                     self.assertEqual(self.invoke(*args, confirm=confirm)[0], 0)
                     self.assertEqual(outcomes(), [])
-            self.assertFalse(any(self.state.iterdir()))
-            self.chat(2)
-            result = self.invoke(*command, confirm=True)
+            result = self.invoke(*command, "--project", "/work/1", confirm=True)
             self.assertEqual(result[0], 0, result[1] + result[2])
             self.assertEqual(outcomes(), ["completed"])
-            self.assertEqual(self.invoke(*command)[0], 0)
+            self.assertFalse(any(self.state.iterdir()))
+            self.assertEqual(self.invoke(*command, "--missing-folder")[0], 0)
             self.assertEqual(outcomes(), ["completed", "empty"])
         [first, *_] = map(json.loads, log.read_text().splitlines())
         self.assertEqual(first["item"], "clean-agents copilot-chats")
@@ -776,7 +1016,8 @@ class ChatCleanupTests(unittest.TestCase):
         Chat = AGENTS.chat_cleanup.codex_chats.__globals__["Chat"]
         chats = [Chat("codex", name, "/p", name, 1000.0, "fixture", flags)
                  for name, flags in (("idle", ""), ("loaded", ""), ("queued", ""), ("unknown", ""), ("wedged", ""),
-                                     ("pinned", "pinned"), ("child", "subagent thread"),
+                                     ("pinned", "pinned"), ("child", "subagent thread; parent active"),
+                                     ("orphan", "subagent thread; parent archived"),
                                      ("archived", "archived"))]
         requests = []
 
@@ -808,9 +1049,11 @@ class ChatCleanupTests(unittest.TestCase):
             code, stdout, _ = self.invoke("--only", "codex-chats", "--older-than", "1d", confirm=True)
         self.assertEqual(code, 1)
         self.assertEqual(requests, [("open", "clean-agents"), ("thread/archive", {"threadId": "idle"}),
+                                    ("thread/archive", {"threadId": "orphan"}),
                                     ("thread/archive", {"threadId": "wedged"}), ("close", None)])
+        self.assertIn("subagent of an active thread", stdout)
         self.assertIn("Stopped", stdout)
-        self.assertIn("Archived               1 thread(s)", stdout)
+        self.assertIn("Archived               2 thread(s)", stdout)
         for reason in ("loaded: loaded in Codex", "queued: queued messages", "unknown: queue unknown"):
             self.assertIn(reason, stdout)
         with patch.object(AGENTS.chat_cleanup, "codex_chats", return_value=[chats[0], chats[4]]), \
@@ -825,6 +1068,11 @@ class ChatCleanupTests(unittest.TestCase):
                               (["--only", "codex-chats", "--older-than", "1d", "--keep-version", "1.0.105"],
                                "--keep-version applies"),
                               (["--inspect", "--project", "/work"], "--project requires"),
+                              (["--inspect", "--context", "work"], "--context requires"),
+                              (["--inspect", "--missing-folder"], "--missing-folder requires"),
+                              (["--folders"], "--folders requires"),
+                              (["--chats", "--folders", "--verbose"], "alternative views"),
+                              (["--chats", "--only", "codex-chats"], "use --chats --agent codex"),
                               (["--chats", "--exact"], "--exact requires"),
                               (["--exclude-project", "/work"], "--exclude-project requires")):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as stderr:
@@ -834,7 +1082,7 @@ class ChatCleanupTests(unittest.TestCase):
     def test_failed_delete_call_keeps_every_copy(self):
         gone, kept = self.chat(1), self.chat(2)
 
-        def rpc(runtime, action, ids):
+        def rpc(runtime, action, ids, home):
             if action == "check":
                 return {"inUse": [], "freedBytes": {}}
             shutil.rmtree(self.state / gone)
@@ -854,9 +1102,9 @@ class ChatCleanupTests(unittest.TestCase):
         # Copilot 1.0.114 renamed forStdio to forSpawnedStdio and moved the connection to `runtime` with a `mode`.
         sdks = {
             "forStdio": ("options.connection", lambda runtime: {
-                "path": str(runtime / "index.js"), "workingDirectory": tempfile.gettempdir(), "useLoggedInUser": False}),
+                "path": str(runtime / "index.js"), "home": str(self.root / "clean"), "workingDirectory": tempfile.gettempdir(), "useLoggedInUser": False}),
             "forSpawnedStdio": ("options.runtime", lambda runtime: {
-                "path": str(runtime / "index.js"), "workingDirectory": tempfile.gettempdir(), "mode": "coding-agent",
+                "path": str(runtime / "index.js"), "home": str(self.root / "clean"), "workingDirectory": tempfile.gettempdir(), "mode": "coding-agent",
                 "useLoggedInUser": False}),
         }
         busy, idle = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
@@ -874,7 +1122,7 @@ export const RuntimeConnection = {{ {factory}: options => options }};
 export class CopilotClient {{
   constructor(options) {{
     const spawned = {connection};
-    calls.push(["connect", {{ path: spawned.path,
+    calls.push(["connect", {{ path: spawned.path, home: process.env.COPILOT_HOME,
       workingDirectory: spawned.workingDirectory ?? options.workingDirectory, mode: options.mode,
       useLoggedInUser: options.github?.useLoggedInUser ?? options.useLoggedInUser }}]);
   }}
@@ -887,11 +1135,11 @@ export class CopilotClient {{
   }} }};
 }}
 """)
-                reply = AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", [busy, idle])
+                reply = AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", [busy, idle], self.root / "clean")
                 self.assertEqual(reply, {"inUse": [busy], "freedBytes": {idle: 1}})
                 self.assertEqual(json.loads(log.read_text()), [
                     ["connect", expected(runtime)], ["check", [busy, idle]], ["delete", [idle]]])
-                AGENTS.chat_cleanup.copilot_rpc(runtime, "check", [idle])
+                AGENTS.chat_cleanup.copilot_rpc(runtime, "check", [idle], self.root / ".copilot")
                 self.assertEqual(json.loads(log.read_text())[-1], ["check", [idle]])
         with self.assertRaisesRegex(OSError, "Invalid request"):
-            AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", ["../escape"])
+            AGENTS.chat_cleanup.copilot_rpc(runtime, "delete", ["../escape"], self.root / ".copilot")

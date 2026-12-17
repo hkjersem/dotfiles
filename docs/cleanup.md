@@ -83,19 +83,24 @@ clean-agents --chats --older-than 30d --protection
 clean-agents --chats --agent codex
 clean-agents --chats --older-than 30d --agent codex --verbose
 clean-agents --chats --older-than 30d --project ~/Developer/my-repo
+clean-agents --chats --older-than 30d --context personal
+clean-agents --chats --folders
+clean-agents --chats --folders --missing-folder
 ```
 
 `--chats` summarises saved Copilot, Claude and Codex chat metadata, including chats
 outside terminal restoration records. It never prompts, invokes providers,
-resumes, archives or deletes chats. It does not open transcript files or query
-message tables. Database snapshots temporarily copy the entire database and WAL,
+resumes, archives or deletes chats. It does not read messages from transcript
+files or query message tables; for an unarchived Codex subagent thread whose
+database row names no parent, it reads only the rollout's first, session-metadata
+line to find the parent thread. Database snapshots temporarily copy the entire database and WAL,
 which can contain non-metadata bytes. `agent-sessions` remains the separate list
 of tracked terminal restoration records.
 
 The default is a short provider table: total discovered, dated chats matching
 the filter, unknown dates, and matching file-mtime fallbacks. Observed archived,
-pinned and named signals, and identified Codex subagent threads, are counted
-among matching chats where present; missing
+pinned and named signals, and identified Codex subagent threads with how many
+of them cleanup keeps, are counted among matching chats where present; missing
 signals do not prove their absence. A bottom summary repeats totals, marks
 incomplete inspection and gives the equivalent `--verbose` command.
 
@@ -109,14 +114,22 @@ with full session IDs, date sources and observed flags underneath. Unknown dates
 get their own section. Long project paths appear in full underneath the row.
 Dates use local time. No size/reclaim estimate is made.
 
+`--folders` lists each start folder once instead: its number of matching chats,
+newest activity, agents and context (`work` or `personal`, with `missing` for a
+folder that no longer exists or was never recorded). Folders are sorted by path,
+with unrecorded ones last, and shown in full, ready to pass to `--project` or
+`--exclude-project`. A relative path in a chat's metadata is shown as recorded,
+marked `(relative)`, since it cannot be matched to a folder. It takes every filter, but not `--verbose`.
+
 `--protection` adds a read-only terminal-record protection preview. It matches
 provider and session ID against tracked Copilot and Claude restoration records,
 including their initial and observed IDs, claims and expired records. It
 identifies live terminal records when process identity matches, without resolving
 titles from transcripts. Use `--verbose` to see the IDs and observed reasons.
 Malformed or unreadable records and unresolvable identities make the report
-incomplete and return a nonzero exit. Records do not bind an agent home, so an
-ID match is a conservative veto, not proof of shared ownership.
+incomplete and return a nonzero exit. A record protects only the chat with its
+ID in the home it was recorded in; records from before Copilot switched homes
+belong to `~/.copilot`. A match is a conservative veto, not proof of ownership.
 
 Chats without an observed record are **unresolved**, not safe to delete. Codex
 has no tracked terminal records in `agent-sessions`; desktop sessions, untracked
@@ -134,6 +147,8 @@ clean-agents --only codex-chats --older-than 30d
 clean-agents --dry-run --only copilot-chats --older-than 30d --project .
 clean-agents --dry-run --only codex-chats --older-than 30d --project ~ --exact
 clean-agents --dry-run --only copilot-chats --older-than 30d --exclude-project ~/.dotfiles
+clean-agents --dry-run --only copilot-chats --older-than 30d --context personal
+clean-agents --dry-run --only copilot-chats --older-than 30d --missing-folder
 ```
 
 `--project PATH`, repeatable, limits review and cleanup to chats whose recorded
@@ -145,13 +160,30 @@ without a recorded folder are left out, and linked worktrees elsewhere (such as
 also repeatable and allowed without `--project`, leaves out chats started in
 PATH or below it; `--exact` does not narrow it.
 
+`--context work` or `--context personal` keeps only chats started in a folder
+of that context, for every agent and combined with the folder options above. A
+folder that still exists is classified the way
+[Copilot homes](../README.md#copilot-homes) are chosen: inside a Git repository
+by its `dotfiles.context` marker, otherwise by the folder list, with unmarked
+and unlisted folders counted as personal. A folder that no longer exists has
+lost its marker, so only a folder-list entry decides; without one, like a chat
+without a recorded folder, it matches neither context.
+
+`--missing-folder` keeps only chats whose start folder no longer exists or was
+never recorded, such as chats from deleted repositories and temporary folders.
+It combines with the options above; with `--context work` it selects chats from
+deleted work folders the folder list still covers. A renamed or moved folder, or
+one on a disk that is not mounted, also counts as missing, so check the preview.
+A folder whose status cannot be read, for example because access is denied,
+stops the run instead of counting as missing.
+
 `--older-than` is required. The preview lists the selected chats and counts the
-kept ones by reason; `--verbose` adds IDs and per-chat reasons. Any incomplete
+kept ones by reason, and how many matching chats are newer than the cutoff;
+`--verbose` adds IDs and per-chat reasons. Any incomplete
 inspection changes nothing. After confirmation the plan is rebuilt, and nothing
 changes if it differs from the preview.
 
-**Copilot** selects CLI-only chats in `~/.copilot/session-state` (or `$COPILOT_HOME`;
-the [clean home](../README.md#copilot-homes) is not covered) whose newest
+**Copilot** selects CLI-only chats in `~/.copilot/session-state` whose newest
 `workspace.yaml` `updated_at` and `events.jsonl` modification are older than the
 cutoff. It keeps:
 
@@ -165,15 +197,26 @@ cutoff. It keeps:
   event. Pass `--include-session ID` to select these. The transcript is only
   scanned for that event type; nothing else is decoded or shown.
 
+On a work Mac the [clean home](../README.md#copilot-homes)
+(`~/.local/share/dotfiles/copilot-clean`) is covered too. Each home is planned
+on its own, with its own app registrations and records, and the preview adds a
+Home column and per-home counts. An exported `COPILOT_HOME` replaces both, and
+personal Macs use only `~/.copilot`. Copilot exports `COPILOT_HOME` into its own
+shells, so run cleanup from a terminal to cover both homes. An
+`--include-session` ID found in both homes stops the run; set `COPILOT_HOME` to
+the home you mean. Before the second home is cleaned up, its chats are checked
+again, and that home is left alone if they changed.
+
 Deletion goes through Copilot's own session runtime (the newest installed
-package, run with Node): `checkInUse`, then `bulkDelete` by exact ID. First,
-the selected folders are copied (APFS clones) into
-`~/.Trash/clean-agents copilot <time>`. Each ID is then checked, and a chat
-Copilot did not delete is reported. Its copy is removed only when Copilot
+package, run with Node), once per home with `COPILOT_HOME` set to it:
+`checkInUse`, then `bulkDelete` by exact ID. First, the selected folders are
+copied (APFS clones) into `~/.Trash/clean-agents copilot <time>`, or
+`clean-agents copilot-clean <time>` for the clean home. Each ID is then checked,
+and a chat Copilot did not delete is reported. Its copy is removed only when Copilot
 reported it in use and so left it untouched; otherwise the copy stays, since a
 failed deletion may have removed part of the folder. To restore a chat, move its
-folder back to `~/.copilot/session-state`; it
-then appears in `copilot --resume` again. Copilot's search index
+folder back to `session-state` in the home it came from; the command prints the
+path. It then appears in `copilot --resume` again. Copilot's search index
 (`session-store.db`) is not rebuilt, so a restored chat does not show up when
 searching across past sessions. The helper supports both the older
 Copilot SDK and the one from 1.0.114, which renamed the runtime connection.
@@ -182,8 +225,12 @@ Deleting a chat also cancels any scheduled or queued work it held. That risk is
 accepted for old, inactive chats; schedule events still need `--include-session`.
 
 **Codex** archives, rather than deletes, older unarchived threads through its app
-server (`codex app-server`, from the ChatGPT app or `PATH`). Pinned and subagent
-threads and unknown dates are kept. Threads the app server reports as loaded,
+server (`codex app-server`, from the ChatGPT app or `PATH`). Pinned threads and
+unknown dates are kept. Subagent threads, such as Codex's guardian approval
+reviewers, are archived only when their parent thread is archived or no longer
+in the database; those whose parent is active, not recorded or unreadable are
+kept. `--chats --verbose` notes this for each unarchived subagent, and
+`--chats --folders` adds a Subagents column with how many cleanup keeps. Threads the app server reports as loaded,
 threads with queued messages, and threads whose queue cannot be read are skipped.
 The app server only sees threads it loaded itself, not ones open in the desktop
 app, so archiving relies on the age cutoff and stays reversible from Codex's
@@ -220,7 +267,8 @@ not equal independent conversations. An invalid app date makes a merged entry's
 activity unknown. App running and archive markers
 are observations, not proof of current state. Codex reads the newest numbered
 `state_*.sqlite` database's thread metadata, including archived and pinned
-threads; identifiable subagent sources are labelled, and millisecond
+threads; identifiable subagent sources are labelled with their parent's
+status (active, archived, missing, not recorded or unreadable), and millisecond
 `updated_at` takes precedence when available. Missing or unknown source values
 do not establish that a thread is an independent user chat. Databases
 and their WALs are copied to disposable local snapshots before read-only queries,

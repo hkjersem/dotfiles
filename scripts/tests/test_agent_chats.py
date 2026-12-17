@@ -406,6 +406,77 @@ class ChatReviewTests(unittest.TestCase):
         self.assertNotIn("private-parent", text)
         self.assertIn("app", text.lower())
 
+    def test_codex_subagent_parent_status_comes_from_source_or_rollout_metadata_only(self):
+        from compression import zstd
+        sessions = self.home / ".codex/sessions"
+        sessions.mkdir(parents=True)
+        outside = self.home / "outside.jsonl"
+
+        def rollout(name, session, parent, compressed=False, target=None, data=None):
+            meta = json.dumps({"type": "session_meta", "payload": {"id": session, "parent_thread_id": parent}})
+            data = data or (meta + "\n" + json.dumps({"type": "message", "payload": "private message"}) + "\n").encode()
+            path = target or sessions / name
+            path.write_bytes(zstd.compress(data) if compressed else data)
+            return str(sessions / name.removesuffix(".zst"))
+
+        guardian = '{"subagent":{"other":"guardian"}}'
+        rows = [("live", "/p", "Live", 0, None, "vscode"), ("gone", "/p", "Gone", 1, None, "vscode"),
+                ("spawned", "/p", "Spawned", 0, None,
+                 '{"subagent":{"thread_spawn":{"parent_thread_id":"live"}}}'),
+                ("orphan", "/p", "Orphan", 0, None,
+                 '{"subagent":{"thread_spawn":{"parent_thread_id":"deleted"}}}'),
+                ("reviewer", "/p", "Reviewer", 0, rollout("r.jsonl.zst", "reviewer", "gone", True), guardian),
+                ("watcher", "/p", "Watcher", 0, rollout("w.jsonl", "watcher", "live"), guardian),
+                ("review", "/p", "Review", 0, rollout("v.jsonl", "review", None), '{"subagent":"review"}'),
+                ("other-id", "/p", "Other", 0, rollout("o.jsonl", "someone-else", "gone"), guardian),
+                ("escaped", "/p", "Escaped", 0, None, guardian),
+                ("old-child", "/p", "Old child", 1, None, guardian),
+                ("corrupt", "/p", "Corrupt", 0, rollout("c.jsonl.zst", "", "", data=b"not a zstd frame"), guardian),
+                ("carriage", "/p", "Carriage", 0, rollout("cr.jsonl", "", "", data=json.dumps(
+                    {"type": "session_meta", "payload": {"id": "carriage", "parent_thread_id": "gone"}}).encode()
+                    + b"\rgarbage\n"), guardian),
+                ("bad-tail", "/p", "Bad tail", 0, rollout("b.jsonl", "", "", data=json.dumps(
+                    {"type": "session_meta", "payload": {"id": "bad-tail", "parent_thread_id": "gone"}}).encode()
+                    + b"\n\xff\xfe\n"), guardian),
+                ("unterminated", "/p", "Unterminated", 0, rollout("u.jsonl", "", "", data=json.dumps(
+                    {"type": "session_meta", "payload": {"id": "unterminated", "parent_thread_id": "gone"}}).encode()),
+                 guardian),
+                ("long", "/p", "Long", 0, rollout("l.jsonl", "", "", data=json.dumps(
+                    {"type": "session_meta", "payload": {"id": "long", "parent_thread_id": "gone",
+                                                         "base_instructions": "x" * 200}}).encode() + b"\n"),
+                 guardian)]
+        rollout("x.jsonl", "escaped", "gone", target=outside)
+        os.symlink(outside, sessions / "escaped.jsonl")
+        rows[8] = rows[8][:4] + (str(sessions / "escaped.jsonl"),) + rows[8][5:]
+        self.database("codex", "state_5.sqlite",
+                      "CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, "
+                      "archived INTEGER, rollout_path TEXT, source TEXT, is_pinned INTEGER DEFAULT 0)",
+                      [("INSERT INTO threads (id, cwd, title, updated_at, archived, rollout_path, source) "
+                        "VALUES (?,?,?,100,?,?,?)", row) for row in rows]
+                      + [("INSERT INTO threads VALUES (?,?,?,100,0,NULL,?,1)",
+                          ("pinned", "/p", "Pinned", '{"subagent":{"thread_spawn":{"parent_thread_id":"gone"}}}'))])
+        with patch.object(agent_chats, "ROLLOUT_METADATA_LIMIT", 120):
+            flags = {chat.session: chat.flags for chat in agent_chats.codex_chats(self.home / ".codex", [])}
+        self.assertEqual(flags.pop("long"), "subagent thread; parent unreadable")
+        self.assertEqual(flags.pop("pinned"), "pinned; subagent thread; parent archived")
+        self.assertEqual({flags.pop(name) for name in ("corrupt", "carriage", "unterminated")}, {"subagent thread; parent unreadable"})
+        self.assertEqual(flags.pop("bad-tail"), "subagent thread; parent archived")
+        self.assertEqual({session: flags[session] for session in flags if session not in ("live", "gone")}, {
+            "spawned": "subagent thread; parent active", "orphan": "subagent thread; parent missing",
+            "reviewer": "subagent thread; parent archived", "watcher": "subagent thread; parent active",
+            "review": "subagent thread; parent not recorded", "other-id": "subagent thread; parent unreadable",
+            "escaped": "subagent thread; parent unreadable", "old-child": "archived; subagent thread"})
+        code, text, _ = self.invoke("--chats", "--agent", "codex")
+        self.assertEqual(code, 0)
+        self.assertIn("14 subagent threads (9 kept by cleanup)", text)
+        self.assertIn("Cleanup: keeps it (pinned)", text)
+        self.assertIn("Cleanup: keeps it (subagent of an active thread)", text)
+        self.assertIn("Cleanup: may archive it once older than the cutoff", text)
+        self.assertNotIn("private message", text)
+        code, text, _ = self.invoke_mode("--chats", "--agent", "codex", "--folders")
+        self.assertRegex(text, r"Subagents\s+Folder")
+        self.assertRegex(text, r"16  .*14, 9 kept\s+/p")
+
     def test_summary_explicitly_reports_uncovered_app_and_cloud_histories(self):
         code, text, _ = self.invoke_mode("--chats", "--agent", "claude")
         self.assertEqual(code, 0)

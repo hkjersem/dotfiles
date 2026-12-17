@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import itertools
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -11,8 +12,9 @@ import sqlite3
 import stat
 import subprocess
 
-from lib.agent_chats import (children, codex_chats, database_rows, home_relative, restoration_protections,
-                             timestamp, workspace)
+from lib import copilot_homes
+from lib.agent_chats import (children, codex_chats, codex_kept_reasons, database_rows, home_key, home_relative,
+                             restoration_protections, timestamp, workspace)
 from lib.agent_sessions import UUID, agent_home
 from lib.codex_app_server import AppServer, RejectedError
 from lib.agent_storage import storage_info
@@ -34,6 +36,7 @@ class Candidate:
     updated: float
     fingerprint: tuple
     reasons: tuple
+    home: Path = None
 
 
 def schedule_evidence(folder):
@@ -50,11 +53,33 @@ def schedule_evidence(folder):
     return False
 
 
-def copilot_plan(cutoff, include, warnings):
-    """Older Copilot CLI chats: (selected, kept) with exclusion reasons, fail-closed on unknowns."""
-    home = agent_home("copilot")
-    if not home.is_absolute():
-        raise OSError("COPILOT_HOME must be an absolute path")
+def chat_homes():
+    try:
+        return copilot_homes.chat_homes()
+    except copilot_homes.HomeError as error:
+        raise OSError(f"Copilot homes unavailable: {error}") from None
+
+
+def copilot_plan(cutoff, include, warnings, recent=None):
+    """Older Copilot CLI chats in every chat home: (selected, kept) with exclusion reasons, fail-closed on unknowns.
+
+    Chats newer than the cutoff are appended to recent, when given, so callers can report them."""
+    protections = restoration_protections(warnings)
+    selected, kept = [], []
+    for home in chat_homes():
+        if not home.is_absolute():
+            raise OSError("COPILOT_HOME must be an absolute path")
+        plan_home(home, cutoff, include, protections, warnings, selected, kept, recent)
+    for session in include:
+        found = {chat.home for chat in selected + kept if chat.session == session}
+        if len(found) > 1:
+            raise OSError(f"--include-session {session} matches a chat in more than one Copilot home; "
+                          "set COPILOT_HOME to the home to clean up")
+    order = lambda c: (c.updated, str(c.home), c.session)  # noqa: E731
+    return sorted(selected, key=order), sorted(kept, key=order)
+
+
+def plan_home(home, cutoff, include, protections, warnings, selected, kept, recent):
     try:
         app = {row["id"] for row in database_rows(home / "data.db", "sessions", ("id",))}
     except FileNotFoundError:
@@ -66,8 +91,6 @@ def copilot_plan(cutoff, include, warnings):
                   database_rows(home / "session-store.db", "sessions", ("id", "summary"))}
     except (OSError, sqlite3.Error):
         titles = {}
-    protections = restoration_protections(warnings)
-    selected, kept = [], []
     for folder in children(home / "session-state"):
         if not re.fullmatch(UUID, folder.name):
             continue
@@ -82,6 +105,8 @@ def copilot_plan(cutoff, include, warnings):
             declared = timestamp(values.get("updated_at"))
             updated = max(declared, journal_info.st_mtime) if declared and journal_info else declared
             if updated is not None and updated >= cutoff:
+                if recent is not None:
+                    recent.append(Candidate(folder.name, values.get("cwd") or "", "", updated, (), (), home))
                 continue
             reasons = []
             if updated is None:
@@ -96,7 +121,7 @@ def copilot_plan(cutoff, include, warnings):
                 reasons.append("registered in the Copilot app")
             if any(entry.name.startswith("inuse.") or entry.name == ".hold" for entry in entries):
                 reasons.append("in use (lock present)")
-            for reason in sorted(protections.get(("copilot", folder.name), ())):
+            for reason in sorted(protections.get(("copilot", home_key(home), folder.name), ())):
                 reasons.append(reason)
             if values.get("user_named") == "true":
                 reasons.append("named")
@@ -109,25 +134,29 @@ def copilot_plan(cutoff, include, warnings):
                            journal_info.st_mtime_ns if journal_info else None)
             candidate = Candidate(folder.name, values.get("cwd") or "",
                                   values.get("name") or titles.get(folder.name) or "",
-                                  updated or 0, fingerprint, tuple(reasons))
+                                  updated or 0, fingerprint, tuple(reasons), home)
             (kept if reasons else selected).append(candidate)
         except (OSError, ValueError, UnicodeError) as error:
             warnings.append(f"{display(folder)}: {display(error)}")
-    return (sorted(selected, key=lambda c: (c.updated, c.session)),
-            sorted(kept, key=lambda c: (c.updated, c.session)))
 
 
-def codex_plan(cutoff, warnings):
-    """Older, unarchived top-level Codex threads; pinned and subagent threads are kept."""
+def codex_plan(cutoff, warnings, recent=None):
+    """Older, unarchived Codex threads; pinned ones and subagents whose parent is active or unknown are kept.
+
+    Unarchived threads newer than the cutoff are appended to recent, when given."""
     home = agent_home("codex")
     if not home.is_absolute():
         raise OSError("CODEX_HOME must be an absolute path")
     selected, kept = [], []
     for chat in codex_chats(home, warnings):
         flags = chat.flags.split("; ") if chat.flags else []
-        if "archived" in flags or (chat.updated is not None and chat.updated >= cutoff):
+        if "archived" in flags:
             continue
-        reasons = [flag for flag in flags if flag in ("pinned", "subagent thread")]
+        if chat.updated is not None and chat.updated >= cutoff:
+            if recent is not None:
+                recent.append(Candidate(chat.session, chat.project or "", "", chat.updated, (), ()))
+            continue
+        reasons = codex_kept_reasons(chat.flags)
         if chat.updated is None:
             reasons.append("unknown activity date")
         candidate = Candidate(chat.session, chat.project or "", chat.title or "", chat.updated or 0,
@@ -142,20 +171,31 @@ def short_project(path):
     return "..." + text[-29:] if len(text) > 32 else text
 
 
-def show_plan(provider, selected, kept, verbose):
-    columns = "%-20s %-32s %s"
+def plan_homes(chats):
+    """The homes chats come from, in first-seen order; empty for agents with a single home."""
+    return list(dict.fromkeys(chat.home for chat in chats if chat.home is not None))
+
+
+def show_plan(provider, selected, kept, verbose, homes=(), recent=0):
+    several = len(homes) > 1
+    columns = "%-20s %-6s %-32s %s" if several else "%-20s %-32s %s"
     output.section("Selected")
     if selected:
-        output.table_header(columns, "Activity", "Project", "Title")
+        output.table_header(columns, *(("Activity", "Home", "Project", "Title") if several
+                                       else ("Activity", "Project", "Title")))
         for chat in selected:
             date = datetime.fromtimestamp(chat.updated).strftime("%d.%m.%Y kl. %H.%M")
             title = " ".join(display(chat.title or "(title unavailable)").split())
-            print("  " + columns % (date, short_project(chat.project) if chat.project else "(unavailable)",
-                                    title[:60] + "..." if len(title) > 63 else title))
+            cells = (date, short_project(chat.project) if chat.project else "(unavailable)",
+                     title[:60] + "..." if len(title) > 63 else title)
+            if several:
+                cells = (cells[0], copilot_homes.label(chat.home), *cells[1:])
+            print("  " + columns % cells)
             if verbose:
                 output.note(f"ID: {chat.session}")
     else:
-        output.note("No older chats qualify.", indent=2)
+        output.note("No older chats qualify." + (f" {recent} matching chat(s) are newer than the cutoff."
+                                                 if recent else ""), indent=2)
     if kept:
         output.section("Kept")
         counts = {}
@@ -170,7 +210,8 @@ def show_plan(provider, selected, kept, verbose):
             output.note("A chat kept for several reasons is counted under each.", indent=2)
         if verbose:
             for chat in kept:
-                output.note(f"{chat.session}  {display(chat.title or '(title unavailable)')}: "
+                home = f"{copilot_homes.label(chat.home)}  " if several else ""
+                output.note(f"{home}{chat.session}  {display(chat.title or '(title unavailable)')}: "
                             + "; ".join(chat.reasons), indent=2)
         if provider == "copilot" and any(set(c.reasons) <= set(SOFT_REASONS) for c in kept):
             output.note("Named or scheduled chats can be selected with --include-session ID.", indent=2)
@@ -178,7 +219,8 @@ def show_plan(provider, selected, kept, verbose):
 
 def copy_to_trash(home, sessions):
     stamp = datetime.now().strftime("%Y-%m-%d %H.%M.%S")
-    name = f"clean-agents copilot {stamp}"
+    # Named after the home folder, so a copy from the clean home is not restored into ~/.copilot.
+    name = f"clean-agents {'copilot-clean' if Path(home) == copilot_homes.clean_home() else 'copilot'} {stamp}"
     target = Path.home() / ".Trash" / name
     # Names have one-second resolution; number a repeat within the same second, as Finder does.
     for number in itertools.count(2):
@@ -201,9 +243,11 @@ def node_command():
     return node
 
 
-def copilot_rpc(runtime, action, ids):
+def copilot_rpc(runtime, action, ids, home):
+    """Run one session action in one home; Copilot's runtime reads its home from COPILOT_HOME."""
     result = subprocess.run([node_command(), str(HELPER), str(runtime)],
                             input=json.dumps({"action": action, "ids": ids}),
+                            env={**os.environ, "COPILOT_HOME": str(home)},
                             capture_output=True, text=True, timeout=660)
     if result.returncode != 0:
         raise OSError("Copilot session runtime failed: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
@@ -217,38 +261,56 @@ def copilot_rpc(runtime, action, ids):
 
 
 def apply_copilot(runtime, selected, revalidate, confirm):
-    home = agent_home("copilot")
-    ids = [chat.session for chat in selected]
-    in_use = set(copilot_rpc(runtime, "check", ids)["inUse"])
-    if in_use:
-        output.note(f"{len(in_use)} selected chat(s) are in use and will be kept.", indent=2)
-    if not confirm(f"Delete {len(selected) - len(in_use)} Copilot chat(s)? A copy goes to the Trash."):
+    homes = plan_homes(selected)
+    in_use = {home: set(copilot_rpc(runtime, "check", [c.session for c in selected if c.home == home], home)["inUse"])
+              for home in homes}
+    busy = sum(len(ids) for ids in in_use.values())
+    if busy:
+        output.note(f"{busy} selected chat(s) are in use and will be kept.", indent=2)
+    if not confirm(f"Delete {len(selected) - busy} Copilot chat(s)? A copy goes to the Trash."):
         return 0
     if revalidate() != selected:
         raise OSError("Chats changed after preview; nothing deleted")
-    ids = [session for session in ids if session not in in_use]
-    trash = copy_to_trash(home, ids)
     output.section("Deleting")
-    try:
-        reply = copilot_rpc(runtime, "delete", ids)
-    except (OSError, subprocess.SubprocessError) as error:
-        output.row("warn", "Interrupted", display(error))
-        reply = {"inUse": [], "freedBytes": {}}
     deleted = failed = 0
-    for session in ids:
-        if not (home / "session-state" / session).exists():
-            deleted += 1
+    copies = []
+    for number, home in enumerate(homes):
+        ids = [c.session for c in selected if c.home == home and c.session not in in_use[home]]
+        if not ids:
             continue
-        failed += 1
-        # Copilot leaves a chat it reports in use untouched; any other chat may be partly deleted, so its copy stays.
-        if session in reply["inUse"]:
-            output.row("warn", "Kept", f"{session}: in use")
-            shutil.rmtree(trash / session, ignore_errors=True)
-        else:
-            output.row("warn", "Kept", f"{session}: not deleted by Copilot; its copy stays in the Trash")
+        # Deleting in one home takes time; recheck a later home's chats right before touching them.
+        if number:
+            try:
+                changed = [c for c in revalidate() if c.home == home] != [c for c in selected if c.home == home]
+            except OSError:
+                changed = True
+            if changed:
+                output.row("warn", "Stopped", f"{copilot_homes.label(home)} home chats changed or could not "
+                                              "be rechecked after preview; nothing deleted there")
+                failed += 1
+                break
+        trash = copy_to_trash(home, ids)
+        copies.append((home, trash))
+        try:
+            reply = copilot_rpc(runtime, "delete", ids, home)
+        except (OSError, subprocess.SubprocessError) as error:
+            output.row("warn", "Interrupted", display(error))
+            reply = {"inUse": [], "freedBytes": {}}
+        for session in ids:
+            if not (home / "session-state" / session).exists():
+                deleted += 1
+                continue
+            failed += 1
+            # Copilot leaves a chat it reports in use untouched; any other chat may be partly deleted, so its copy stays.
+            if session in reply["inUse"]:
+                output.row("warn", "Kept", f"{session}: in use")
+                shutil.rmtree(trash / session, ignore_errors=True)
+            else:
+                output.row("warn", "Kept", f"{session}: not deleted by Copilot; its copy stays in the Trash")
     output.row("ok", "Deleted", f"{deleted} chat(s)")
-    output.note(f"Copies: {display(trash)}", indent=2)
-    output.note("Restore a chat by moving its folder back to ~/.copilot/session-state.", indent=2)
+    for home, trash in copies:
+        output.note(f"Copies: {display(trash)}", indent=2)
+        output.note(f"Restore a chat by moving its folder back to {home_relative(home / 'session-state')}.", indent=2)
     return int(bool(failed))
 
 

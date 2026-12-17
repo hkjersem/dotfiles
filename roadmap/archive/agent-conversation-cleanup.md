@@ -76,7 +76,7 @@ constrain changes:
 
 ## Follow-ups
 
-- [Copilot chat cleanup in both homes](../copilot-chat-cleanup-both-homes.md):
+- [Copilot chat cleanup in both homes](copilot-chat-cleanup-both-homes.md):
   cover the clean Copilot home on work Macs.
 - [Claude app and cloud chat inventory](../agent-chat-inventory.md): the open
   investigation into histories this command cannot see.

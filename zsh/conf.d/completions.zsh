@@ -313,10 +313,13 @@ _dotfiles_clean_agents() {
     '*--project[Only chats started in this folder or below it]:folder:_files -/' \
     '--exact[Match only the --project folders, not folders below them]' \
     '*--exclude-project[Leave out chats started in this folder or below it]:folder:_files -/' \
+    '--context[Only chats started in work or personal folders]:context:(work personal)' \
+    '--missing-folder[Only chats whose start folder no longer exists or was never recorded]' \
+    '(--inspect -n --dry-run --only --keep-version -v --verbose)--folders[List each start folder once with --chats]' \
     '(--chats --older-than)*--keep-version[Protect a stable version from removal]:version:' \
     '--agent[Provider to inspect]:agent:(all copilot claude codex)' \
     '(--inspect -n --dry-run --only --keep-version)--protection[Cross-check tracked terminal records with --chats]' \
-    '(-v --verbose)'{-v,--verbose}'[List individual chats, or show storage warning paths]'
+    '(-v --verbose --folders)'{-v,--verbose}'[List individual chats, or show storage warning paths]'
 }
 compdef _dotfiles_clean_agents clean-agents
 

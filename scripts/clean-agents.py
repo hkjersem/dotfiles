@@ -246,8 +246,6 @@ def package_plan(keep_versions, dry_run=True):
     output.section("Installed packages")
     total = selected_bytes = 0
     targets = []
-    # An older package kept only by --keep-version narrows the run, so it does not count for dotfiles-due.
-    narrowed = False
     for path, allocated, markers in packages:
         reasons = []
         if path.name in newest[path.parent]:
@@ -258,7 +256,6 @@ def package_plan(keep_versions, dry_run=True):
             reasons.append("distribution override")
         if markers:
             reasons.append("in-use marker (ownership unverified)")
-        narrowed |= reasons == ["explicit version protection"] and path.name in keep_versions
         label = "Retain" if reasons else "Remove"
         folder = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else str(path)
         output.row("info" if reasons else "warn", label,
@@ -286,8 +283,7 @@ def package_plan(keep_versions, dry_run=True):
     if dry_run:
         return 0
     if not targets:
-        if not narrowed:
-            run_cadence.record("clean-agents copilot-packages", "empty")
+        run_cadence.record("clean-agents copilot-packages", "empty")
         return 0
     require_offline()
     plans = [removal_plan(path) for path in targets]
@@ -303,8 +299,7 @@ def package_plan(keep_versions, dry_run=True):
         require_offline()
         remove_package(plan)
         output.row("ok", plan.root.name, "Older package removed")
-    if not narrowed:
-        run_cadence.record("clean-agents copilot-packages", "completed")
+    run_cadence.record("clean-agents copilot-packages", "completed")
     return 0
 
 
@@ -325,18 +320,25 @@ def chat_cleanup_plan(args):
     cutoff = time.time() - args.older_than
     provider = "copilot" if args.only == "copilot-chats" else "codex"
 
-    def plan(warnings):
+    def plan(warnings, recent=None):
+        found = [] if recent is not None else None
         if provider == "copilot":
-            selected, kept = chat_cleanup.copilot_plan(cutoff, set(args.include_session), warnings)
+            selected, kept = chat_cleanup.copilot_plan(cutoff, set(args.include_session), warnings, found)
         else:
-            selected, kept = chat_cleanup.codex_plan(cutoff, warnings)
-        return filter_projects(selected, args), filter_projects(kept, args)
+            selected, kept = chat_cleanup.codex_plan(cutoff, warnings, found)
+        # One pass, so --context classifies each start folder once.
+        matching = {id(chat) for chat in filter_projects(selected + kept + (found or []), args)}
+        if recent is not None:
+            recent.extend(chat for chat in found if id(chat) in matching)
+        return ([chat for chat in selected if id(chat) in matching],
+                [chat for chat in kept if id(chat) in matching])
 
-    warnings = []
-    selected, kept = plan(warnings)
+    warnings, recent = [], []
+    selected, kept = plan(warnings, recent)
     output.context(f"older {provider} chats", *project_context(args),
                    "native delete with a copy in the Trash" if provider == "copilot" else "archive, reversible")
-    chat_cleanup.show_plan(provider, selected, kept, args.verbose)
+    homes = chat_cleanup.chat_homes() if provider == "copilot" else []
+    chat_cleanup.show_plan(provider, selected, kept, args.verbose, homes, len(recent))
     for session in args.include_session:
         if not any(chat.session == session for chat in selected + kept):
             output.row("warn", "Not matched", session)
@@ -347,15 +349,17 @@ def chat_cleanup_plan(args):
         output.note("Nothing changed: resolve incomplete inspection first.")
         return 1
     output.section("Summary")
-    output.note(f"Selected: {len(selected)}; kept: {len(kept)}.", indent=2)
+    output.note(f"Selected: {len(selected)}; kept: {len(kept)}"
+                + (f"; newer than the cutoff: {len(recent)}." if recent else "."), indent=2)
+    if len(homes) > 1:
+        output.note("By home: " + ", ".join(
+            f"{chat_cleanup.copilot_homes.label(home)} {sum(c.home == home for c in selected)} selected, "
+            f"{sum(c.home == home for c in kept)} kept" for home in homes) + ".", indent=2)
     item = f"clean-agents {args.only}"
-    # Narrowed to some projects, a run does not cover the item.
-    counts = not (args.project or args.exclude_project)
     if args.dry_run:
         return 0
     if not selected:
-        if counts:
-            run_cadence.record(item, "empty")
+        run_cadence.record(item, "empty")
         return 0
 
     def revalidate():
@@ -375,7 +379,7 @@ def chat_cleanup_plan(args):
         status = chat_cleanup.apply_copilot(newest_runtime(), selected, revalidate, confirm)
     else:
         status = chat_cleanup.apply_codex(selected, revalidate, confirm)
-    if status == 0 and confirmed and confirmed[-1] and counts:
+    if status == 0 and confirmed and confirmed[-1]:
         run_cadence.record(item, "completed")
     return status
 
@@ -411,12 +415,23 @@ def main(argv=None):
                      help="match only the --project folders themselves, not folders below them")
     cli.add_argument("--exclude-project", action="append", default=[], metavar="PATH",
                      help="leave out chats started in this folder or below it; repeat for more")
+    cli.add_argument("--context", choices=("work", "personal"),
+                     help="only chats started in a work or personal folder, as the folder list and Git markers "
+                          "decide; chats without a known start folder match neither")
+    cli.add_argument("--missing-folder", action="store_true",
+                     help="only chats whose start folder no longer exists or was never recorded")
+    cli.add_argument("--folders", action="store_true",
+                     help="with --chats, list each start folder once with its chat count, newest activity, "
+                          "agents and context instead of individual chats")
     cli.add_argument("--agent", choices=("all", "copilot", "claude", "codex"), default="all",
                      help="provider to inspect (default: all)")
     cli.add_argument("--protection", action="store_true",
                      help="preview terminal-record protections with --chats; no deletion eligibility is inferred")
     cli.add_argument("-v", "--verbose", action="store_true", help="list individual chats in --chats mode; show warning paths and database filenames in --inspect mode")
     args = cli.parse_args(argv)
+    if args.chats and args.only in ("copilot-chats", "codex-chats"):
+        cli.error(f"--only selects a cleanup; to list only {args.only.split('-')[0]} chats, "
+                  f"use --chats --agent {args.only.split('-')[0]}")
     if (args.inspect or args.chats) and (args.only or args.keep_version):
         cli.error("--only and --keep-version cannot be combined with --inspect or --chats")
     chat_only = args.only in ("copilot-chats", "codex-chats")
@@ -428,13 +443,17 @@ def main(argv=None):
         cli.error("--keep-version applies to --only copilot-packages")
     if args.include_session and args.only != "copilot-chats":
         cli.error("--include-session requires --only copilot-chats")
-    for flag in ("project", "exclude_project"):
+    for flag in ("project", "exclude_project", "context", "missing_folder"):
         if getattr(args, flag) and not (args.chats or chat_only):
             cli.error(f"--{flag.replace('_', '-')} requires --chats or --only copilot-chats/codex-chats")
     if args.exact and not args.project:
         cli.error("--exact requires --project")
     if args.protection and not args.chats:
         cli.error("--protection requires --chats")
+    if args.folders and not args.chats:
+        cli.error("--folders requires --chats")
+    if args.folders and args.verbose:
+        cli.error("--folders and --verbose are alternative views; choose one")
     if not args.inspect and not args.chats and not args.dry_run and not args.only:
         cli.error("select --only copilot-packages, or use --inspect, --chats or --dry-run")
     if not args.inspect and not args.chats and not chat_only and args.agent not in ("all", "copilot"):

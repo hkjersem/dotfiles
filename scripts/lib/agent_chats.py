@@ -1,7 +1,10 @@
-"""Read-only saved-chat metadata; never open transcript files or query message tables."""
+"""Read-only saved-chat metadata; never read messages from transcript files or query message tables.
+
+The only transcript content read is the first, session-metadata line of an unarchived Codex
+subagent rollout, for the parent thread ID the database does not record."""
 
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 import math
@@ -13,11 +16,13 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Optional
 
-from lib.agent_sessions import UUID, agent_home, restoration_record
+from lib import copilot_homes
+from lib.agent_sessions import UUID, agent_home, record_home, restoration_record
 from lib.agent_storage import storage_info
 from lib.filesystem import display
 from lib.processes import process_snapshot
@@ -33,6 +38,7 @@ class Chat:
     updated: Optional[float]
     source: str
     flags: str = ""
+    home: Optional[Path] = None
 
 
 def timestamp(value):
@@ -283,6 +289,69 @@ def claude_chats(home, warnings):
     return list(chats.values())
 
 
+CODEX_SUBAGENT_KEPT = {
+    "parent active": "subagent of an active thread",
+    "parent not recorded": "subagent, parent not recorded",
+    "parent unreadable": "subagent, parent unreadable",
+}
+ROLLOUT_METADATA_LIMIT = 4 * 1024 * 1024
+
+
+def codex_kept_reasons(flags):
+    """Why Codex chat cleanup keeps an unarchived thread: pinned, or a subagent whose parent is not archived or gone."""
+    flags = flags.split("; ") if flags else []
+    reasons = ["pinned"] if "pinned" in flags else []
+    if "subagent thread" in flags:
+        parent = next((flag for flag in flags if flag.startswith("parent ")), None)
+        if parent not in ("parent archived", "parent missing"):
+            reasons.append(CODEX_SUBAGENT_KEPT.get(parent, "subagent thread"))
+    return reasons
+
+
+def rollout_parent(home, session, path):
+    """Parent thread ID from the session-metadata line of a Codex rollout under home; None when not recorded."""
+    if not isinstance(path, str) or not path:
+        raise ValueError("rollout path not recorded")
+    roots = [os.path.realpath(home / name) for name in ("sessions", "archived_sessions")]
+    for candidate in (path, path + ".zst"):
+        real = os.path.realpath(candidate)
+        if not any(real.startswith(root + os.sep) for root in roots) or not os.path.isfile(real):
+            continue
+        if real.endswith(".zst"):
+            from compression import zstd
+            opener = zstd.open
+        else:
+            opener = open
+        # Bytes, so only a literal LF ends the line and nothing after it is decoded.
+        with opener(real, "rb") as handle:
+            line = handle.readline(ROLLOUT_METADATA_LIMIT)
+        if not line.endswith(b"\n"):
+            raise ValueError("first rollout line is incomplete or too long")
+        record = json.loads(line.decode("utf-8"))
+        payload = record.get("payload") if isinstance(record, dict) and record.get("type") == "session_meta" else None
+        if not isinstance(payload, dict) or payload.get("id") != session:
+            raise ValueError("first rollout line is not this thread's session metadata")
+        parent = payload.get("parent_thread_id")
+        return parent if isinstance(parent, str) and parent else None
+    raise ValueError("rollout not found under the Codex home")
+
+
+def codex_parent_flag(home, row, source, archived):
+    """Parent status of an unarchived subagent thread, from its source or rollout metadata."""
+    spawn = source["subagent"].get("thread_spawn") if isinstance(source["subagent"], dict) else None
+    parent = spawn.get("parent_thread_id") if isinstance(spawn, dict) else None
+    if not isinstance(parent, str) or not parent:
+        try:
+            parent = rollout_parent(home, row["id"], row.get("rollout_path"))
+        except Exception:  # Any failure keeps the thread; zstd errors share no base with OSError.
+            return "parent unreadable"
+    if parent is None:
+        return "parent not recorded"
+    if parent not in archived:
+        return "parent missing"
+    return "parent archived" if archived[parent] else "parent active"
+
+
 def codex_chats(home, warnings):
     databases = [path for path in children(home) if re.fullmatch(r"state_\d+\.sqlite", path.name)]
     if not databases:
@@ -291,7 +360,8 @@ def codex_chats(home, warnings):
         return []
     database = max(databases, key=lambda path: int(path.stem.split("_")[1]))
     rows = database_rows(database, "threads", ("id", "cwd", "title", "updated_at", "archived"),
-                         ("updated_at_ms", "name", "is_pinned", "source"))
+                         ("updated_at_ms", "name", "is_pinned", "source", "rollout_path"))
+    archived = {row["id"]: bool(row["archived"]) for row in rows}
     chats = []
     for row in rows:
         if not isinstance(row["id"], str) or not row["id"]:
@@ -304,11 +374,12 @@ def codex_chats(home, warnings):
         except ValueError:
             source = None
         subagent = isinstance(source, dict) and "subagent" in source
+        parent = codex_parent_flag(home, row, source, archived) if subagent and not row["archived"] else None
         chats.append(Chat("codex", row["id"], row["cwd"], row.get("name") or row["title"],
                           updated or timestamp(row["updated_at"]), "thread updated_at",
                           "; ".join(text for condition, text in (
                               (row["archived"], "archived"), (row.get("is_pinned"), "pinned"),
-                              (subagent, "subagent thread"),
+                              (subagent, "subagent thread"), (parent, parent),
                           ) if condition)))
     return chats
 
@@ -328,21 +399,105 @@ def home_relative(path):
     return display("~" + absolute[len(home):] if absolute == home or absolute.startswith(home + "/") else absolute)
 
 
+def home_key(home):
+    """Comparable form of an agent home, for matching chats to restoration records."""
+    return os.path.realpath(os.path.expanduser(str(home)))
+
+
 def project_context(args):
-    """Context-line parts describing --project, --exact and --exclude-project."""
+    """Context-line parts describing --project, --exact, --exclude-project, --context and --missing-folder."""
     return ([f"project: {home_relative(path)}{'' if args.exact else ' and below'}" for path in args.project]
-            + [f"excluding: {home_relative(path)} and below" for path in args.exclude_project])
+            + [f"excluding: {home_relative(path)} and below" for path in args.exclude_project]
+            + ([f"context: {args.context} folders"] if args.context else [])
+            + (["missing start folders"] if args.missing_folder else []))
+
+
+def folder_missing(folder):
+    """True when no start folder was recorded or it no longer exists. Any other status failure,
+    such as denied access, raises, so an unreadable folder is never taken for a deleted one."""
+    if not folder:
+        return True
+    if not os.path.isabs(folder):
+        return False
+    try:
+        return not copilot_homes.folder_exists(folder)
+    except copilot_homes.HomeError as error:
+        raise OSError(f"Folder status unavailable: {display(error)}") from None
+
+
+def start_contexts(folders):
+    """Work or personal context of each start folder; None when neither applies."""
+    # Like the files scans: shown only on a terminal, after two seconds, at most five times a second.
+    shown, next_update = [], time.monotonic() + 2
+
+    def progress(done, total):
+        nonlocal next_update
+        if time.monotonic() >= next_update and sys.stdout.isatty():
+            next_update = time.monotonic() + 0.2
+            output.progress(f"Classifying start folders: {done:,} of {total:,}")
+            shown.append(True)
+
+    try:
+        return copilot_homes.recorded_contexts(folders, progress)
+    except copilot_homes.HomeError as error:
+        raise OSError(f"Folder context unavailable: {error}") from None
+    finally:
+        if shown:
+            output.progress_done()
 
 
 def filter_projects(chats, args):
-    """Keep chats matching --project (all when absent), minus those under --exclude-project."""
+    """Keep chats matching --project (all when absent), minus those under --exclude-project,
+    and only those started in a --context folder or, with --missing-folder, a missing one."""
     if args.project:
         roots = project_roots(args.project)
         chats = [chat for chat in chats if in_projects(chat.project, roots, args.exact)]
     if args.exclude_project:
         excluded = project_roots(args.exclude_project)
         chats = [chat for chat in chats if not in_projects(chat.project, excluded)]
+    if args.missing_folder:
+        missing = {folder: folder_missing(folder) for folder in {chat.project for chat in chats}}
+        chats = [chat for chat in chats if missing[chat.project]]
+    if args.context:
+        contexts = start_contexts(chat.project for chat in chats)
+        chats = [chat for chat in chats if contexts[chat.project] == args.context]
     return chats
+
+
+def subagents_kept(chats):
+    """Unarchived Codex subagent threads that chat cleanup keeps."""
+    return sum(chat.agent == "codex" and "subagent thread" in chat.flags.split("; ")
+               and "archived" not in chat.flags.split("; ") and bool(codex_kept_reasons(chat.flags))
+               for chat in chats)
+
+
+def show_folders(chats):
+    """One row per start folder: chat count, newest activity, agents, context and Codex subagents."""
+    groups = {}
+    for chat in chats:
+        groups.setdefault(chat.project, []).append(chat)
+    contexts = start_contexts(groups)
+    subagents = any(chat.agent == "codex" and "subagent thread" in chat.flags.split("; ") for chat in chats)
+    output.section("Start folders")
+    columns = "%5s  %-10s  %-20s  %-17s  " + ("%-12s  " if subagents else "") + "%s"
+    output.table_header(columns, "Chats", "Newest", "Agents", "Context",
+                        *(("Subagents",) if subagents else ()), "Folder")
+    for folder in sorted(groups, key=lambda folder: (not folder, home_relative(folder)
+                                                     if os.path.isabs(folder) else folder)):
+        group = groups[folder]
+        dates = [chat.updated for chat in group if chat.updated is not None]
+        newest = datetime.fromtimestamp(max(dates)).strftime("%d.%m.%Y") if dates else "unknown"
+        context = contexts[folder] or ""
+        if folder_missing(folder):
+            context = f"missing, {context}" if context else "missing"
+        count = sum(chat.agent == "codex" and "subagent thread" in chat.flags.split("; ") for chat in group)
+        kept = subagents_kept(group)
+        subagent_column = ((f"{count}, {kept} kept" if kept else str(count or "")),) if subagents else ()
+        print("  " + columns % (len(group), newest, ",".join(sorted({chat.agent for chat in group})),
+                                context or "unclassified", *subagent_column,
+                                "(not recorded)" if not folder else home_relative(folder)
+                                if os.path.isabs(folder) else f"{display(folder)} (relative)"))
+    return len(groups)
 
 
 def in_projects(project, roots, exact=False):
@@ -354,7 +509,7 @@ def in_projects(project, roots, exact=False):
 
 
 def restoration_protections(warnings):
-    """Conservatively retain every identifiable terminal restoration record."""
+    """Conservatively retain every identifiable terminal restoration record, keyed by agent, home_key and ID."""
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     if not state.is_absolute():
         raise OSError("XDG_STATE_HOME must be an absolute path")
@@ -399,8 +554,9 @@ def restoration_protections(warnings):
                     (not record.started or starts[record.pid] == " ".join(record.started.split())))
             reason = ("claimed restoration record" if claim else
                       "live terminal record" if live else "terminal restoration record")
+            home = home_key(record_home(record))
             for session in record.observed:
-                protections.setdefault((record.agent, session), set()).add(reason)
+                protections.setdefault((record.agent, home, session), set()).add(reason)
         except (OSError, UnicodeError) as error:
             warnings.append(f"Restoration metadata unavailable: {display(error)}")
     return protections
@@ -425,22 +581,31 @@ def report_chats(args):
     now = time.time()
     chats, warnings = [], []
     agents = ("copilot", "claude", "codex") if args.agent == "all" else (args.agent,)
+    copilot_found = []
     for agent in agents:
-        home = agent_home(agent).expanduser()
         try:
-            if not home.is_absolute():
-                raise OSError(f"{agent} home must be an absolute path")
-            storage_info(home)
-        except FileNotFoundError:
-            continue
-        except OSError as error:
+            homes = copilot_homes.chat_homes() if agent == "copilot" else [agent_home(agent)]
+        except copilot_homes.HomeError as error:
             warnings.append(f"{agent}: {error}")
             continue
-        try:
-            chats.extend({"copilot": copilot_chats, "claude": claude_chats,
-                          "codex": codex_chats}[agent](home, warnings))
-        except (OSError, sqlite3.Error) as error:
-            warnings.append(f"{agent}: {error}")
+        for home in homes:
+            home = home.expanduser()
+            try:
+                if not home.is_absolute():
+                    raise OSError(f"{agent} home must be an absolute path")
+                storage_info(home)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                warnings.append(f"{agent}: {error}")
+                continue
+            if agent == "copilot":
+                copilot_found.append(home)
+            try:
+                chats.extend(replace(chat, home=home) for chat in {
+                    "copilot": copilot_chats, "claude": claude_chats, "codex": codex_chats}[agent](home, warnings))
+            except (OSError, sqlite3.Error) as error:
+                warnings.append(f"{agent}: {error}")
     chats = filter_projects(chats, args)
     protections = {}
     if args.protection:
@@ -456,7 +621,7 @@ def report_chats(args):
     output.context("saved agent chats", *project_context(args),
                    "read-only; no conversations changed")
     output.note("Metadata dates are not proof of inactivity or safe deletion.", indent=0)
-    output.note("Titles/projects may be unavailable; transcript files and message tables are not queried.", indent=0)
+    output.note("Titles/projects may be unavailable; messages are not read (Codex subagent parents come from rollout metadata).", indent=0)
     output.section("Providers")
     columns = "%-9s %7s %8s %8s %9s"
     output.table_header(columns, "Provider", "Total", "Matching", "Unknown", "Fallback")
@@ -475,12 +640,21 @@ def report_chats(args):
             flag = "app project session" if agent == "copilot" else "subagent thread"
             count = sum(flag in chat.flags.split("; ") for chat in matched)
             if count:
-                signals.append(f"{count} {flag}" + ("" if count == 1 else "s"))
+                kept = subagents_kept(matched)
+                signals.append(f"{count} {flag}" + ("" if count == 1 else "s")
+                               + (f" ({kept} kept by cleanup)" if kept else ""))
         if signals:
             output.note("Observed among matches: " + ", ".join(signals) + ".")
+        if agent == "copilot" and len(copilot_found) > 1:
+            output.note("By home: " + ", ".join(
+                f"{copilot_homes.label(home)} {sum(chat.home == home for chat in matched)} matching"
+                f" of {sum(chat.home == home for chat in discovered)}" for home in copilot_found) + ".")
     output.note("Matching excludes unknown dates; Fallback counts matching file-mtime dates.", indent=2)
     output.note("Missing named/pinned/archived signals do not establish their absence.", indent=2)
-    if args.verbose:
+    folders = None
+    if args.folders and (known or unknown):
+        folders = show_folders(known + unknown)
+    elif args.verbose:
         for title, group in (("Older chats" if args.older_than is not None else "Dated chats", known),
                              ("Unknown activity date (not age-filtered)", unknown)):
             if not group:
@@ -495,11 +669,18 @@ def report_chats(args):
                 short_project = project[:29] + "..." if len(project) > 32 else project
                 print("  " + columns % (date, chat.agent, short_project, title))
                 output.note(f"ID: {display(chat.session)}")
+                if chat.agent == "copilot" and len(copilot_found) > 1:
+                    output.note(f"Home: {copilot_homes.label(chat.home)}")
                 if project != short_project:
                     output.note(f"Project: {project}")
                 output.note(f"Date source: {chat.source}" + (f"; {display(chat.flags)}" if chat.flags else ""))
+                if chat.agent == "codex" and "subagent thread" in chat.flags.split("; ") \
+                        and "archived" not in chat.flags.split("; "):
+                    kept = "; ".join(codex_kept_reasons(chat.flags))
+                    output.note(f"Cleanup: keeps it ({kept})" if kept
+                                else "Cleanup: may archive it once older than the cutoff (parent archived or gone)")
                 if args.protection:
-                    reasons = protections.get((chat.agent, chat.session))
+                    reasons = protections.get((chat.agent, home_key(chat.home), chat.session))
                     output.note("Protection: " + ("; ".join(sorted(reasons)) if reasons
                                                    else "unresolved; no tracked record found"))
     if not known and not unknown:
@@ -511,10 +692,10 @@ def report_chats(args):
             output.row("warn", "Metadata unavailable", display(warning))
     output.section("Summary")
     output.note(f"Matching: {len(known)} dated; unknown: {len(unknown)} (not age-filtered); "
-                f"discovered: {len(chats)}.", indent=2)
+                f"discovered: {len(chats)}." + (f" Start folders: {folders}." if folders else ""), indent=2)
     if args.protection:
         reviewed = known + unknown
-        protected = sum((chat.agent, chat.session) in protections for chat in reviewed)
+        protected = sum((chat.agent, home_key(chat.home), chat.session) in protections for chat in reviewed)
         output.note(f"Terminal-record protection: {protected} observed; "
                     f"{len(reviewed) - protected} unresolved.", indent=2)
         output.note("Report only: activity, schedules, queues and dependencies are not verified here.", indent=2)
@@ -542,6 +723,10 @@ def report_chats(args):
         command += " --exact"
     for project in args.exclude_project:
         command += f" --exclude-project {shlex.quote(project)}"
+    if args.context:
+        command += f" --context {args.context}"
+    if args.missing_folder:
+        command += " --missing-folder"
     if args.protection:
         command += " --protection"
     if not args.verbose:

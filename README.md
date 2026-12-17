@@ -402,7 +402,9 @@ named and scheduled chats are kept. `--only codex-chats` archives older Codex
 threads instead; Claude Code cleans up its own transcripts. `--project PATH`
 limits either to chats started in that folder or below it; add `--exact` for
 that folder only. `--exclude-project PATH` leaves a folder and everything below
-it out.
+it out, `--context work|personal` keeps chats started in folders of that
+context, and `--missing-folder` keeps chats whose start folder is gone.
+`clean-agents --chats --folders` lists each start folder once with its chat count.
 `clean-agents --dry-run` previews older Copilot packages.
 `clean-agents --only copilot-packages` removes them after confirmation, keeping
 the newest two per root/architecture and protected versions. Close Copilot first
@@ -732,7 +734,9 @@ Servers you add yourself are kept and reported. `cplt` needs
 
 Restoration resumes each session in the home it was recorded in, and
 `agent-sessions`, `agent-awake` and `clean-agents --inspect` read both homes.
-`clean-agents --chats` covers only `~/.copilot`, or an exported `COPILOT_HOME`.
+`clean-agents --chats` and `--only copilot-chats` list and clean up chats in
+both homes and show each chat's home; an exported `COPILOT_HOME` limits them to
+that home.
 
 ## Agent skills
 

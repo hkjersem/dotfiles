@@ -37,7 +37,6 @@ _Nothing in progress._
 
 ## Next
 
-- [Copilot chat cleanup in both homes](roadmap/copilot-chat-cleanup-both-homes.md) · ready · Let clean-agents list and clean up Copilot chats in the clean home on work Macs, not only ~/.copilot.
 - [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore.
 - [Repository status across folders](roadmap/repos-status.md) · planned · A read-only repos-status reporting local-only and out-of-step work across all local repositories, then retiring and restoring chosen repositories from it.
 

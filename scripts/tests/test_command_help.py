@@ -563,7 +563,10 @@ zpty -d z
         self.assertEqual(self.complete(["clean-agents"], " --")["clean-agents"],
                          {"--help", "--inspect", "--agent", "--verbose", "--dry-run",
                           "--only", "--keep-version", "--chats", "--older-than", "--include-session",
-                          "--project", "--exact", "--exclude-project", "--protection"})
+                          "--project", "--exact", "--exclude-project", "--context", "--protection",
+                          "--missing-folder", "--folders"})
+        self.assertEqual(self.complete(["clean-agents"], " --chats --context ")["clean-agents"],
+                         {"work", "personal"})
         self.assertEqual(self.complete(["clean-agents"], " --agent ")["clean-agents"],
                          {"all", "copilot", "claude", "codex"})
         self.assertEqual(self.complete(["clean-agents"], " --only ")["clean-agents"],

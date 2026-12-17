@@ -27,8 +27,8 @@ The intervals are set in the command registry, `scripts/lib/command_help.py`.
 | `clean-caches` | Mac | 30 days | A confirmed `--only` run had no failed cleaner, or there was nothing to clean |
 | `clean-docker build-cache` | Mac | 30 days | Build cache was cleaned or none was eligible, with the default context and builder and without `--older-than` |
 | `clean-docker dangling-images` | Mac | 30 days | Dangling images were cleaned or none were eligible, with the default context and without `--older-than` |
-| `clean-agents copilot-packages` | Mac | 30 days | Older packages were removed after confirmation, or there were none; not when `--keep-version` kept an older one |
-| `clean-agents copilot-chats`, `codex-chats` | Mac | 30 days | Confirmed cleanup succeeded or nothing was selected, without `--project` or `--exclude-project` |
+| `clean-agents copilot-packages` | Mac | 30 days | Older packages were removed after confirmation, or there were none, also when `--keep-version` kept an older one |
+| `clean-agents copilot-chats`, `codex-chats` | Mac | 30 days | Confirmed cleanup succeeded or nothing was selected, also when filtered with `--project`, `--exclude-project`, `--context` or `--missing-folder` |
 | `audit-repo` | Repository | 30 days | Every check ran, without `--skip-security` or `--no-package-manager`. Findings do not stop it counting, nor does a Bun or Yarn project, whose security audit it cannot run |
 | `prune-branches` | Repository | 30 days | The repository had no failed check or deletion, without `--older-than` |
 | `wipe-clean` | Repository | 90 days | A confirmed run, or one with nothing to clean, from the repository root or a folder above it, with or without `--older-than` |

@@ -324,7 +324,7 @@ Recheck installed versions when implementing. References:
    and a work repository. Preferences, including the default permission mode,
    stay the same in both homes.
    Chat cleanup stays on one home; see
-   [Copilot chat cleanup in both homes](../copilot-chat-cleanup-both-homes.md).
+   [Copilot chat cleanup in both homes](copilot-chat-cleanup-both-homes.md).
 4. Update maintained documentation/help and only any remaining skill guidance;
    global design/commit guidance is already complete.
    Done (17. desember 2026): README instruction table and folder contexts
