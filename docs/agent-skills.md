@@ -41,7 +41,7 @@ homes: the work collection is registered in `~/.copilot` with
 work-profile Macs use for personal and unlisted folders; see
 [Copilot homes](../README.md#copilot-homes). Claude and Codex still see the
 personal collection in work folders; see
-[agent context isolation](../roadmap/agent-context-isolation.md).
+[agent context isolation](../roadmap/archive/agent-context-isolation.md).
 
 When the profile or a suffix changes, the sync installs the skill in its new
 place, verifies it, and only then removes the old copy. It moves or removes a

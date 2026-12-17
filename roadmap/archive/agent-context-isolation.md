@@ -1,13 +1,13 @@
 ---
 title: Separate personal and work agent context
-status: active
+status: done
 summary: Scope work skills by machine profile and switch Copilot context on work machines using managed Git and folder boundaries.
 kind: feature
 ---
 
 # Separate personal and work agent context
 
-[Roadmap](../ROADMAP.md)
+[Roadmap](../../ROADMAP.md)
 
 ## Outcome
 
@@ -318,50 +318,70 @@ Recheck installed versions when implementing. References:
    restoration records compatibly and install awake hooks into both homes,
    including homes created after the original awake setup. Fix hard-coded
    subagent title paths and let reports resolve homes without exported variables.
+   Implemented with isolated tests (17. desember 2026). This Mac switched the
+   same day: skills and MCP servers confirmed per home with `copilot` and
+   `cplt`, and restoration resumed sessions in the right home in a personal
+   and a work repository. Preferences, including the default permission mode,
+   stay the same in both homes.
+   Chat cleanup stays on one home; see
+   [Copilot chat cleanup in both homes](../copilot-chat-cleanup-both-homes.md).
 4. Update maintained documentation/help and only any remaining skill guidance;
    global design/commit guidance is already complete.
+   Done (17. desember 2026): README instruction table and folder contexts
+   cover the clean home, and `agent-awake --status` reports its hooks.
 5. Rehearse migration and profile transitions in isolated homes before
    enabling this Mac. Verify authenticated sandboxed turns, actual upstream
    skill updates and end-to-end hooks, helpers and restoration.
+   Done (17. desember 2026): a work, personal, work cycle rehearsed with the
+   real scripts in a temporary home kept the clean home and its chats on the
+   personal profile and carried a preference change back. On this Mac
+   `dotfiles-update` ran cleanly with the live audit afterwards, and
+   `copilot`, `cplt` and `nav-pilot` in a work repository listed the work
+   skills, including Enonic.
 
 ## Acceptance
 
-- [ ] Personal-profile setup/update works without cplt/Nav Pilot,
+- [x] Personal-profile setup/update works without cplt/Nav Pilot,
   installs no work skills, emits no missing-work-skill warning and preserves
   existing Copilot behaviour.
-- [ ] `(personal)` entries load in personal and clean-home sessions on both
+- [x] `(personal)` entries load in personal and clean-home sessions on both
   profiles and never in work-home sessions; shared entries load in both.
-- [ ] Work profile installs explicit `(work)` entries once with valid update
+- [x] Work profile installs explicit `(work)` entries once with valid update
   metadata; work-context Copilot detects them. Rehearse shared
   `skills update -g` and work project-local maintenance in the same update run.
-- [ ] Work-profile Copilot/cplt load the expected skills and agents by effective
+- [x] Work-profile Copilot/cplt load the expected skills and agents by effective
   work/personal location, including personal exceptions, directory flags and
   linked worktrees. Repositories without markers and unmatched non-repository
   paths use the clean home; invalid configuration and Git errors are surfaced.
   Neither launcher injects Nav Pilot's instruction export.
-- [ ] `work-context` status, `--list`, `--set` and `--unset` behave as specified,
+- [x] `work-context` status, `--list`, `--set` and `--unset` behave as specified,
   preview before changing, and keep Git identity and Copilot home in step.
-- [ ] Nav Pilot still launches its installed bundle and its updater retains
+- [x] Nav Pilot still launches its installed bundle and its updater retains
   ownership; clean sessions do not expose its global skills/agents.
-- [ ] Audit warns about declared work skills exposed through shared/clean
+- [x] Audit warns about declared work skills exposed through shared/clean
   paths, stale registrations and duplicate migrations. Retained inactive work
   content is informational, not a missing-skill failure.
-- [ ] Audit warns if `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` includes Nav Pilot's
+- [x] Audit warns if `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` includes Nav Pilot's
   instruction directory, identifying that entry without flagging unrelated
   custom directories or changing the environment.
-- [ ] Profile transitions reconcile only owned exposure and
+- [x] Profile transitions reconcile only owned exposure and
   preserve undeclared and foreign content; no duplicate reinstalls or silent fallback.
-- [ ] Copilot sessions in personal and clean folders do not load `(work)`
+- [x] Copilot sessions in personal and clean folders do not load `(work)`
   skills: the step 2 bridge registration is gone from every home they use.
-- [ ] Direct and sandboxed work Copilot can use Enonic; shared skills remain
+- [x] Direct and sandboxed work Copilot can use Enonic; shared skills remain
   available in both contexts. No per-project configuration is necessary.
-- [ ] Model precedence, authentication, appropriate MCP settings, awake hooks,
+- [x] Model precedence, authentication, appropriate MCP settings, awake hooks,
   session names/reporting and restoration work with both homes. Old records
   are handled safely and explicit configuration/home choices are respected.
-- [ ] Relevant isolated suites pass: agent skills, machine profile, agent
+- [x] Relevant isolated suites pass: agent skills, machine profile, agent
   instructions, agent sessions/status, agent-awake, repo rules and command/help
   suites for changed commands; Bash tests exercise `/bin/bash`, and changed
   shell scripts pass ShellCheck. Run the required live read-only audit after
   link/installation changes and report skips/unverified behaviour explicitly.
-- [ ] README/docs describe actual behaviour and the owner accepts this Mac's
+- [x] README/docs describe actual behaviour and the owner accepts this Mac's
   migrated setup. No commits unless explicitly requested.
+
+2026-12-17: Accepted by the owner. Maintained docs:
+[Git identity and folder contexts](../../README.md#git-identity),
+[Copilot homes](../../README.md#copilot-homes) and
+[agent skills](../../docs/agent-skills.md).

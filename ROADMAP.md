@@ -33,12 +33,12 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 
 ## Now
 
-- [Review older agent conversations](roadmap/agent-conversation-cleanup.md) · active · investigation · Review and confirmed cleanup implemented (Copilot delete with Trash copy, Codex archive, Claude native setting); real runs done, awaiting the owner's acceptance. Claude app stores are not yet inventoried. · **blocked:** Claude desktop and account histories need a safe metadata-only source.
-- [Separate personal and work agent context](roadmap/agent-context-isolation.md) · active · Scope work skills by machine profile and switch Copilot context on work machines using managed Git and folder boundaries.
+_Nothing in progress._
 
 ## Next
 
-- [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore. · after: agent-context-isolation
+- [Copilot chat cleanup in both homes](roadmap/copilot-chat-cleanup-both-homes.md) · ready · Let clean-agents list and clean up Copilot chats in the clean home on work Macs, not only ~/.copilot.
+- [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore.
 - [Repository status across folders](roadmap/repos-status.md) · planned · A read-only repos-status reporting local-only and out-of-step work across all local repositories, then retiring and restoring chosen repositories from it.
 
 ## Routines
@@ -51,11 +51,12 @@ favouring portable, auditable changes over one-off fixes on a single machine.
 
 - [Agent chat search](roadmap/agent-chat-search.md) · idea · Read-only search of Copilot, Claude Code and Codex chat text, with snippets and filters by agent, project and age.
 - [agent-resume for Codex and Claude Code](roadmap/agent-resume.md) · idea · One agent-resume command that resumes stopped Codex and Claude Code sessions, replacing codex-resume.
+- [Claude app and cloud chat inventory](roadmap/agent-chat-inventory.md) · idea · investigation · Find safe, metadata-only ways to list Claude desktop, Cowork and account-backed histories that clean-agents cannot see. · **blocked:** No metadata-only source for Claude desktop or account histories is established.
 - [clean-privacy](roadmap/clean-privacy.md) · idea · Replace the legacy clearlogs alias with a previewed, confirmed cleanup of download history, CLI histories, Quick Look cache and the clipboard.
 - [Explore clean_mac storage inspection](roadmap/clean-mac.md) · idea · investigation · Design a simplified terminal disk-space explorer and review usual Mac storage hotspots before offering cleanup.
 - [Move to a new Mac](roadmap/machine-migration.md) · idea · Encrypted migration bundle of settings and chosen home items, with a left-behind report. · after: machine-settings-backup, repos-status
 - [Shell history sync between Macs](roadmap/shell-history-sync.md) · idea · investigation · Merge zsh history between my Macs on demand over the local network, with no cloud service.
-- [Stack skill packs](roadmap/stack-skill-packs.md) · idea · Offer stack-specific skills (Vue, Nuxt, React, iOS) only in sessions launched in a matching repository, across Copilot, Codex and Claude Code. · after: agent-context-isolation
+- [Stack skill packs](roadmap/stack-skill-packs.md) · idea · Offer stack-specific skills (Vue, Nuxt, React, iOS) only in sessions launched in a matching repository, across Copilot, Codex and Claude Code.
 - [Verify the Node 26 LTS switch](roadmap/node-26-lts-switch.md) · planned · investigation · Check that the first dotfiles-update after Node 26 becomes LTS installs it cleanly with corepack, globals and package managers working. · when: Node 26 becomes LTS (planned 2026-10-28) and dotfiles-update has run
 <!-- roadmap:end -->
 

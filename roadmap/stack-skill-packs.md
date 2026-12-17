@@ -27,7 +27,7 @@ is changed. Shared, stack-neutral skills stay available everywhere.
   stack-specific (`nuxt`, `nuxt-content`, `nuxt-modules`, `nuxt-seo`, `vue`,
   `vueuse-functions`, `vite`, `vitest`, `vercel-react-best-practices`). Enonic
   is already handled by the work home in
-  [agent context isolation](agent-context-isolation.md).
+  [agent context isolation](archive/agent-context-isolation.md).
 - Not relying on a tool's own skill selection: Copilot's
   `dynamicRetrieval.skills` is not used. If packs prove worth it, dotfiles
   builds the routing itself.

@@ -54,7 +54,7 @@ Behaviour:
   age. `--fetch` fetches first and lists failures (offline, deleted remote,
   authentication) instead of hiding them.
 - Scan roots: the outermost entries in `~/.config/dotfiles/folder-contexts` (from
-  [agent context isolation](agent-context-isolation.md)). If it is missing,
+  [agent context isolation](archive/agent-context-isolation.md)). If it is missing,
   `~/Developer` when it exists, stated in the output; otherwise explain how
   to configure. `repos-status <dir>` overrides. Folders listed as `repo:<path>`
   in `~/.config/dotfiles/audit-ignore` are skipped.

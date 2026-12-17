@@ -32,9 +32,7 @@ the repository's scripts today:
 | `~/.zshrc_local` | Shell overrides (`zsh/zshrc`) |
 | `~/.gitconfig_local`, `~/.gitconfig_local_work`, `~/.gitconfig_local_personal` | Git identity rules (`scripts/setup-git-local.sh`) |
 | `~/.npmrc`, `~/.bunfig.toml` | Package manager cooldowns (`scripts/ensure-pm-config.sh`) |
-
-[Agent context isolation](agent-context-isolation.md) will add
-`~/.config/dotfiles/folder-contexts`; whichever lands second registers it.
+| `~/.config/dotfiles/folder-contexts` | Work and personal folders for Git identity and Copilot homes (`work-context`; see [agent context isolation](archive/agent-context-isolation.md)) |
 
 ## Scope
 
