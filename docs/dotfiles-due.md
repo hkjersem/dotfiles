@@ -30,7 +30,7 @@ The intervals are set in the command registry, `scripts/lib/command_help.py`.
 | `clean-agents copilot-packages` | Mac | 30 days | Older packages were removed after confirmation, or there were none, also when `--keep-version` kept an older one |
 | `clean-agents copilot-chats`, `codex-chats` | Mac | 30 days | Confirmed cleanup succeeded or nothing was selected, also when filtered with `--project`, `--exclude-project`, `--context` or `--missing-folder` |
 | `audit-repo` | Repository | 30 days | Every check ran, without `--skip-security` or `--no-package-manager`. Findings do not stop it counting, nor does a Bun or Yarn project, whose security audit it cannot run |
-| `prune-branches` | Repository | 30 days | The repository had no failed check or deletion, without `--older-than` |
+| `prune-branches` | Repository | 30 days | The repository had no failed check or deletion, with no `--older-than` filter or one of 30 days or less |
 | `wipe-clean` | Repository | 90 days | A confirmed run, or one with nothing to clean, from the repository root or a folder above it, with or without `--older-than` |
 
 Repo-authored skills listed in `agents/skills/cadence.txt` (`skill-name|scope|days`,

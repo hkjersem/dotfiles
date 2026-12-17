@@ -338,13 +338,15 @@ fi
 STATUS_CODE=0
 [[ $((N_FETCH_FAILED + N_READ_FAILED)) -gt 0 ]] && STATUS_CODE=1
 
-# Each repository counts on its own: skipped, failed and --older-than narrowed runs record nothing.
+# Each repository counts on its own: skipped and failed runs record nothing.
 record_runs() {
   local i
-  { $DRY_RUN || [[ -n "${SB_OLDER_THAN:-}" ]]; } && return 0
+  local -a args=(record prune-branches "$1")
+  $DRY_RUN && return 0
+  [[ -z "$SB_OLDER_THAN" ]] || args+=(--prune-older-than "$SB_OLDER_THAN")
   for i in "${!REPOS[@]}"; do
     [[ ! -s "$TMP/$i.failed" && ! -e "$TMP/$i.apply-failed" && ! -e "$TMP/$i.read-failed" ]] || continue
-    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" record prune-branches "$1" --repo "${REPOS[$i]}" || true
+    python3 -B "$SCRIPT_DIR/lib/run_cadence.py" "${args[@]}" --repo "${REPOS[$i]}" || true
   done
 }
 

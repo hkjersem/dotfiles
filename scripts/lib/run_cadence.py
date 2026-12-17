@@ -332,11 +332,27 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="run_cadence.py", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="action", required=True)
     record_parser = commands.add_parser("record", help="record one item's outcome")
-    record_parser.add_argument("item", choices=sorted(items()))
+    known_items = items()
+    record_parser.add_argument("item", choices=sorted(known_items))
     record_parser.add_argument("outcome", choices=OUTCOMES)
     record_parser.add_argument("--repo", metavar="PATH", action="append",
                                help="repository path for repo-scoped items; repeat to record several")
+    record_parser.add_argument("--prune-older-than", metavar="AGE",
+                               help="count a prune-branches run only up to its cadence interval")
     args = parser.parse_args(argv)
+    if args.prune_older_than is not None:
+        if args.item != "prune-branches":
+            record_parser.error("--prune-older-than is only valid for prune-branches")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from lib.filesystem import age_arg
+
+        try:
+            age_seconds = age_arg(args.prune_older_than)
+        except (argparse.ArgumentTypeError, ValueError) as exc:
+            record_parser.error(f"--prune-older-than: {exc}")
+        _, cadence = known_items[args.item]
+        if age_seconds > datetime.timedelta(days=cadence.days).total_seconds():
+            return 0
     try:
         for repo in args.repo or [None]:
             record(args.item, args.outcome, repo)

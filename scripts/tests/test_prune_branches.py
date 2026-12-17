@@ -779,7 +779,9 @@ class PruneBranchesTests(unittest.TestCase):
     def test_runs_are_recorded_per_main_repository_that_completed(self):
         state = self.root / "state"
         self.env["DOTFILES_STATE_HOME"] = str(state)
+        self.env.update(GIT_AUTHOR_DATE="2020-01-01T00:00:00", GIT_COMMITTER_DATE="2020-01-01T00:00:00")
         self.pushed_branch("merged")
+        del self.env["GIT_AUTHOR_DATE"], self.env["GIT_COMMITTER_DATE"]
         self.git(self.other, "fetch", "-q")
         self.delete_on_remote("merged")
         self.git(self.work, "worktree", "add", "-q", str(self.root / "dev" / "wt"), "-b", "side")
@@ -796,24 +798,25 @@ class PruneBranchesTests(unittest.TestCase):
             return [(run["item"], run["outcome"], run["repo"])
                     for run in map(json.loads, log.read_text().splitlines())]
 
+        age_args = ("--include-merged", "--include-detached", "--older-than", "7d")
         for args, answers in ((("--dry-run",), ""), ((), "n")):
-            result = self.run_prune(*args, cwd=self.root / "dev", answers=answers)
+            result = self.run_prune(*args, *age_args, cwd=self.root / "dev", answers=answers)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("merged", self.branches())
             self.assertEqual(runs(), [])
 
-        result = self.run_prune("--yes", cwd=self.root / "dev")
+        result = self.run_prune("--yes", *age_args, cwd=self.root / "dev")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("merged", self.branches())
         completed = [("prune-branches", "completed", str(path)) for path in (self.work, lib, local)]
         self.assertEqual(sorted(runs()), sorted(completed))
 
-        narrowed = self.run_prune("--yes", "--older-than", "1d", cwd=self.root / "dev")
-        self.assertEqual(narrowed.returncode, 0, narrowed.stdout + narrowed.stderr)
+        above_cap = self.run_prune("--yes", "--older-than", "30d1m", cwd=self.root / "dev")
+        self.assertEqual(above_cap.returncode, 0, above_cap.stdout + above_cap.stderr)
         self.assertEqual(sorted(runs()), sorted(completed))
 
         self.git(lib, "remote", "set-url", "origin", str(self.root / "missing.git"))
-        partial = self.run_prune("--yes", cwd=self.root / "dev")
+        partial = self.run_prune("--yes", "--older-than", "4w2d", cwd=self.root / "dev")
         self.assertEqual(partial.returncode, 1, partial.stdout + partial.stderr)
         self.assertEqual(sorted(runs()), sorted(completed + [("prune-branches", "empty", str(path))
                                                              for path in (self.work, local)]))

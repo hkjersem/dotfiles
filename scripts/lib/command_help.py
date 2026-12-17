@@ -174,7 +174,8 @@ COMMANDS = (
             "Deletes immediately without confirmation; skips node_modules and .git.",
             ("wipe --help", "wipe '*.log' --file"), True),
     Command("prune-branches", "cleanup", "Preview stale Git branches and linked worktrees",
-            "Fetches and asks before deleting. Never deletes never-pushed branches; preview first.",
+            "Fetches and asks before deleting. Never deletes never-pushed branches; preview first. "
+            "Successful non-preview runs count for dotfiles-due with no age filter or one of 30 days or less.",
             ("prune-branches --dry-run", "prune-branches --older-than 30d"), True,
             agent_run="bash ~/.dotfiles/scripts/prune-branches.sh",
             agent_reference="references/prune-branches.md",

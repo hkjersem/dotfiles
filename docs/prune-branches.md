@@ -128,7 +128,7 @@ Detached removals are logged there as `worktree:<path>`, with their HEAD
 commit. Recreate one with `git worktree add --detach <path> <commit>`;
 ignored generated output is not backed up.
 
-A run without `--dry-run` or `--older-than` records each repository, with or
-without a remote, that had no failed fetch, read or deletion in the
-`dotfiles-due` run log, keyed to its main working tree; see
-[dotfiles-due](dotfiles-due.md).
+A confirmed run, or one with nothing eligible to remove, records each
+repository without a failed fetch, read or deletion for
+[dotfiles-due](dotfiles-due.md), keyed to its main working tree. Dry runs
+and age filters longer than the 30-day cadence do not count.

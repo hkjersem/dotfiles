@@ -486,6 +486,9 @@ candidates: the tip commit and, for worktrees, every modification outside
 `.git` must be older. It scans metadata and rechecks before removal; it is
 not proof that an agent or process has stopped using the worktree.
 
+Successful runs count for `dotfiles-due` with no age filter or one of
+30 days or less; dry runs do not count.
+
 See [docs/prune-branches.md](docs/prune-branches.md) for the exact deletion
 rules, worktree handling, and recovery.
 
