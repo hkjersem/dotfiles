@@ -177,8 +177,10 @@ The folders live in `~/.config/dotfiles/folder-contexts`, one `work <path>` or
 are personal. `work-context` shows a folder's context and changes the list after
 a preview, then regenerates the `includeIf` rules in the managed block of
 `~/.gitconfig_local`. The identity files carry a `dotfiles.context` marker that
-`git whoami` shows. `dotfiles-update` keeps the rules in step; the first time
-it would change them, it asks you to run `work-context --apply` in a terminal.
+`git whoami` shows. On work-profile Macs the same list also picks the
+[Copilot home](#copilot-homes), which `work-context` shows. `dotfiles-update`
+keeps the rules in step; the first time it would change them, it asks you to
+run `work-context --apply` in a terminal.
 An existing managed block from older setups is turned into the folder list.
 Symlinked folders get a rule for both their listed and physical path, a
 personal folder outside every work folder needs no rule, and the folder list and
@@ -585,6 +587,7 @@ instruction file, but only when that tool's home directory exists:
 | Claude Code | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/AGENTS.md` |
 | Copilot CLI | `~/.copilot/copilot-instructions.md` |
+| Copilot CLI, [clean home](#copilot-homes) | `~/.local/share/dotfiles/copilot-clean/copilot-instructions.md` |
 
 Missing or empty files, broken links and links to old paths inside `~/.dotfiles`
 are replaced. A file with content, or a working link elsewhere, is reported as
@@ -700,6 +703,35 @@ the sandbox still limits what they can reach. Plain `copilot` and `claude`
 keep their permission prompts. cplt subcommands and other agents, chosen with
 `--agent` or `sandbox.agent`, run unchanged. `command cplt`, `command copilot`
 and `command claude` skip the wrappers.
+
+### Copilot homes
+
+On work-profile Macs, the `copilot` and `cplt` wrappers choose Copilot's home
+from the folder a session starts in, so work skills, MCP servers and settings
+stay out of personal folders. Work folders use `~/.copilot`; personal and
+unlisted folders use a clean home in `~/.local/share/dotfiles/copilot-clean`.
+Inside a Git repository its `dotfiles.context` marker decides, so a repository
+without a work identity is clean; elsewhere the
+[folder list](#git-identity) decides. The start folder is `copilot -C`,
+`cplt -d` or the current folder. `--work` forces the work home and is not
+passed on. An exported `COPILOT_HOME` always wins, and personal Macs use
+`~/.copilot` everywhere. Subcommands such as `copilot login`, `mcp` and `skill`
+act on the current folder's home.
+
+The clean home has its own login: run `/login` in the first session there.
+`dotfiles-update` keeps it set up: it registers `~/.agents/skills` and the
+personal skill collection, merges the MCP servers in
+`agents/mcp/personal.json`, keeps a few preferences (theme, colour mode, footer,
+Markdown rendering, co-author trailer, default permission mode) the same in both homes and
+mirrors the agent-awake hooks. A preference changed in either home since the
+last sync wins; when both changed, the newer `settings.json` wins. The last
+synced values are kept in `~/.local/state/dotfiles/copilot-preferences.json`.
+Servers you add yourself are kept and reported. `cplt` needs
+`~/.local/share/dotfiles` in `allow.read` to load the skill collections. The audit checks both homes for leaks and drift.
+
+Restoration resumes each session in the home it was recorded in, and
+`agent-sessions`, `agent-awake` and `clean-agents --inspect` read both homes.
+`clean-agents --chats` covers only `~/.copilot`, or an exported `COPILOT_HOME`.
 
 ## Agent skills
 

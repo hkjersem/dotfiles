@@ -22,6 +22,9 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `scripts/lib/agent_awake.py` | Shared agent-awake paths and the wake-request API used by `codex-resume` |
 | `scripts/agent-sessions.py` | Read-only table of tracked terminal sessions, their titles and restoration status; invoked by `agent-sessions` |
 | `scripts/lib/agent_sessions.py` | Shared agent session paths, title lookup and reverse transcript readers, used by `agent-sessions` and `agent-awake` |
+| `scripts/lib/copilot_homes.py` | Chooses a folder's Copilot home: on work Macs `~/.copilot` for work folders and a clean home in `~/.local/share/dotfiles/copilot-clean` for personal and unlisted ones; an exported `COPILOT_HOME` wins |
+| `scripts/copilot-home.py` | Prints the Copilot home for a folder; called by the `copilot` and `cplt` wrappers in `zsh/conf.d/agent-sessions.zsh`. Internal, no alias |
+| `scripts/sync-copilot-clean-home.py` | Sets up the clean Copilot home on work Macs (skill folders, `agents/mcp/personal.json`, agent-awake hooks); `--check` feeds the audit. Run by setup and update |
 | `scripts/lib/agent_chats.py` | Read-only saved-chat metadata for `clean-agents --chats` |
 | `scripts/lib/processes.py` | Strict process metadata snapshot shared by agent activity tracking, session reporting and cleanup; callers retain their own failure policy |
 | `scripts/dotfiles-due.py` | Lists maintenance commands and roadmap routines due on this Mac and in the current repository; `--add`, `--forget` and `--move` manage tracked repositories. Invoked by `dotfiles-due`; see [docs/dotfiles-due.md](docs/dotfiles-due.md) |
@@ -60,6 +63,7 @@ A dotfiles repository managed by [dotbot](https://github.com/anishathalye/dotbot
 | `agents/skills/cadence.txt` | Repo-authored skills with a cadence (`skill-name\|scope\|days`), shown by `dotfiles-due` |
 | `agents/skills/skills.txt` | Third-party skills installed on every machine; `(work)` and `(personal)` entries go to profile-dependent collections in `~/.local/share/dotfiles/`. Machine-specific skills stay local and unlisted |
 | `agents/skills/sources.txt` | Optional `~/path` skill directories owned by other repositories, linked like repo-authored skills |
+| `agents/mcp/personal.json` | MCP servers for Copilot's clean home; servers with the same name are replaced on sync, others are kept and reported |
 | `scripts/sync-agent-skills.sh` | Links repo-authored skills, unlinks removed ones and installs, moves or removes `skills.txt` entries by scope and profile, never overwriting existing names; `--update` updates the collections |
 | `scripts/lib/skills-utils.sh` | Shared skills name/manifest validation and conservative link/cleanup helpers |
 | `scripts/ensure-pm-config.sh` | Sets global release-age cooldowns for npm, pnpm and Bun |

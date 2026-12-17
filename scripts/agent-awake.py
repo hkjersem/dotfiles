@@ -38,7 +38,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import agent_awake  # noqa: E402
-from agent_sessions import json_lines_from_end, session_name  # noqa: E402
+from agent_sessions import agent_homes, json_lines_from_end, session_name  # noqa: E402
+import copilot_homes  # noqa: E402
 from processes import process_snapshot  # noqa: E402
 import output  # noqa: E402
 import command_help  # noqa: E402
@@ -366,6 +367,19 @@ def hook_file(agent):
     return Path.home() / AGENTS[agent]["file"]
 
 
+def copilot_hook_files():
+    """Copilot's hook file in the work home and, when it exists, the clean home for other folders."""
+    files = [hook_file("copilot")]
+    if copilot_homes.clean_home().is_dir():
+        files.append(copilot_homes.clean_home() / "hooks/agent-awake.json")
+    return files
+
+
+def hook_locations(agent):
+    files = copilot_hook_files() if agent == "copilot" else [hook_file(agent)]
+    return " and ".join(f"~/{path.relative_to(Path.home())}" for path in files)
+
+
 def agent_present(agent):
     return (Path.home() / AGENTS[agent]["home"]).is_dir()
 
@@ -373,7 +387,8 @@ def agent_present(agent):
 def add_hooks(agent):
     path = hook_file(agent)
     if agent == "copilot":
-        write_json(path, {"version": 1, "hooks": our_entries(agent)})
+        for path in copilot_hook_files():
+            write_json(path, {"version": 1, "hooks": our_entries(agent)})
         return
     data = read_json(path)
     hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
@@ -387,11 +402,13 @@ def add_hooks(agent):
 def remove_hooks(agent):
     """Remove this script's hooks; returns whether there were any."""
     path = hook_file(agent)
+    if agent == "copilot":
+        found = [path for path in copilot_hook_files() if path.exists()]
+        for path in found:
+            path.unlink()
+        return bool(found)
     if not path.exists():
         return False
-    if agent == "copilot":
-        path.unlink()
-        return True
     data = read_json(path)
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
@@ -410,12 +427,12 @@ def remove_hooks(agent):
     return True
 
 
-def hooks_state(agent):
+def hooks_state(agent, path=None):
     """"absent" without the agent, else "installed", "missing", "partial" or an error message."""
     if not agent_present(agent):
         return "absent"
     try:
-        data = read_json(hook_file(agent))
+        data = read_json(path or hook_file(agent))
     except (OSError, ValueError) as error:
         return f"unreadable: {error}"
     hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
@@ -451,7 +468,7 @@ def install(battery):
         except (OSError, ValueError) as error:
             output.row("fail", details["label"], f"hooks not added: {error}")
             continue
-        output.row("ok", details["label"], f"hooks in ~/{details['file']}")
+        output.row("ok", details["label"], f"hooks in {hook_locations(agent)}")
     if agent_present("codex"):
         output.note("Codex runs new hooks only after you trust them: open /hooks in the Codex CLI once.")
     output.note("Agents load hooks when a session starts, so restart running sessions.")
@@ -470,7 +487,7 @@ def uninstall():
             output.row("fail", details["label"], f"hooks not removed: {error}")
             continue
         if removed:
-            output.row("ok", details["label"], f"hooks removed from ~/{details['file']}")
+            output.row("ok", details["label"], f"hooks removed from {hook_locations(agent)}")
     state = agent_awake.state_dir()
     for directory in (agent_awake.holds_dir(), agent_awake.wakes_dir()):
         if directory.is_dir():
@@ -519,10 +536,11 @@ def subagent_name(agent, parent_session, sub):
     """A Copilot subagent's display name from its parent session's events, or None."""
     if agent != "copilot":
         return None
-    events = Path.home() / ".copilot/session-state" / parent_session / "events.jsonl"
-    for entry in json_lines_from_end(events, '"subagent.started"', sub):
-        if entry.get("agentId") == sub:
-            return entry.get("data", {}).get("agentDisplayName")
+    for home in agent_homes(agent):
+        events = home / "session-state" / parent_session / "events.jsonl"
+        for entry in json_lines_from_end(events, '"subagent.started"', sub):
+            if entry.get("agentId") == sub:
+                return entry.get("data", {}).get("agentDisplayName")
     return None
 
 
@@ -579,15 +597,18 @@ def status():
 
     output.section("Hooks")
     for agent, details in AGENTS.items():
-        state = hooks_state(agent)
-        if state == "absent":
-            output.row("info", details["label"], "not installed")
-        elif state == "installed":
-            output.row("ok", details["label"], f"~/{details['file']}")
-        elif state in ("missing", "partial"):
-            output.row("warn", details["label"], f"hooks {state}; run agent-awake --install")
-        else:
-            output.row("fail", details["label"], state)
+        files = copilot_hook_files() if agent == "copilot" else [hook_file(agent)]
+        for path in files:
+            label = details["label"] if path == files[0] else "Copilot clean home"
+            state = hooks_state(agent, path)
+            if state == "absent":
+                output.row("info", label, "not installed")
+            elif state == "installed":
+                output.row("ok", label, f"~/{path.relative_to(Path.home())}")
+            elif state in ("missing", "partial"):
+                output.row("warn", label, f"hooks {state}; run agent-awake --install")
+            else:
+                output.row("fail", label, state)
 
     output.section("Holds")
     now = time.time()

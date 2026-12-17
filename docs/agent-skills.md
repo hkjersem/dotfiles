@@ -35,10 +35,12 @@ The collections are project-local `npx skills` installs in
 `~/.local/share/dotfiles/work-skills` and `personal-skills`, each with its own
 `skills-lock.json`; `dotfiles-update` updates them with
 `sync-agent-skills.sh --update`. Skills in the personal collection are linked
-into `~/.claude/skills` and `~/.codex/skills`. Until the clean Copilot home
-exists, the work collection is registered in `~/.copilot` with
-`copilot skill add`, so Copilot still sees work skills in every folder while
-Claude and Codex do not; see
+into `~/.claude/skills` and `~/.codex/skills`. Copilot keeps them apart with two
+homes: the work collection is registered in `~/.copilot` with
+`copilot skill add`, and the personal collection in the clean home that
+work-profile Macs use for personal and unlisted folders; see
+[Copilot homes](../README.md#copilot-homes). Claude and Codex still see the
+personal collection in work folders; see
 [agent context isolation](../roadmap/agent-context-isolation.md).
 
 When the profile or a suffix changes, the sync installs the skill in its new

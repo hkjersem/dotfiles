@@ -17,10 +17,10 @@
 # agents/skills/skills.txt declares third-party skills:
 #   source|skill-name            shared: ~/.agents/skills on every machine
 #   source|skill-name(work)      work machines only, in the work collection
-#                                registered with Copilot
+#                                registered in Copilot's work home
 #   source|skill-name(personal)  shared on personal machines; on work machines
 #                                in the personal collection, linked for Claude
-#                                and Codex
+#                                and Codex and registered in Copilot's clean home
 # Disable and uninstall a managed skill by commenting it with:
 #   # disabled: source|skill-name
 # A skill is only moved or uninstalled where its lock entry has the declared

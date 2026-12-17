@@ -415,6 +415,16 @@ class StorageInspectionTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
         return stdout.getvalue()
 
+    def test_inspects_copilot_clean_home_as_well(self):
+        (self.root / "copilot/session-state").mkdir(parents=True)
+        clean = self.root / ".local/share/dotfiles/copilot-clean"
+        (clean / "logs").mkdir(parents=True)
+        (clean / "logs/process.log").write_bytes(b"x" * 9000)
+        text = self.run_agents("--agent", "copilot")
+        self.assertEqual(text.count("─ Copilot"), 2)
+        self.assertIn(str(clean), text)
+        self.assertRegex(text, r"Logs\s+logs")
+
     def test_inspects_overrides_and_nested_allocations_without_reading_contents(self):
         home = self.root / "copilot"
         nested = home / "session-state/id/artifacts"

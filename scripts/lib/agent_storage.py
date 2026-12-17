@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 
 import output
-from lib.agent_sessions import agent_home
+from lib.agent_sessions import agent_home, agent_homes
 from lib.file_sizes import directory_entries
 from lib.filesystem import (CloudOnlyDirectoryError, ScanProgress, cloud_only, display, human_size,
                             report_warnings, scan_sizes)
@@ -74,8 +74,10 @@ def report_agents(args):
     agents = ("copilot", "claude", "codex") if args.agent == "all" else (args.agent,)
     warnings = {}
     output.context("known agent storage", "read-only")
-    for agent in agents:
-        home = Path(os.path.abspath(agent_home(agent).expanduser()))
+    # On work Macs Copilot also keeps a clean home for personal and unlisted folders.
+    homes = [(agent, home) for agent in agents for home in agent_homes(agent) or [agent_home(agent)]]
+    for agent, home in homes:
+        home = Path(os.path.abspath(home.expanduser()))
         output.section(agent.capitalize())
         output.note(display(home))
         try:

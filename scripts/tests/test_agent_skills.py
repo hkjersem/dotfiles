@@ -800,12 +800,12 @@ echo "issues=$ISSUES"
         self.assertIn("no issues found", audit.stdout)
         (self.home / ".copilot/settings.json").write_text("{}")
         audit = self.run_script("audit-skills.sh")
-        self.assertIn("work collection not registered with Copilot", audit.stdout)
+        self.assertIn("work collection not registered in Copilot's work home", audit.stdout)
         self.set_profile("personal")
         (self.home / ".copilot/settings.json").write_text(json.dumps(
             {"skillDirectories": [str(self.work / ".agents/skills")]}))
         audit = self.run_script("audit-skills.sh")
-        self.assertIn("work collection still registered with Copilot", audit.stdout)
+        self.assertIn("work collection still registered in Copilot's work home", audit.stdout)
         self.assertIn("enonic (also installed in the work collection", audit.stdout)
 
     def test_global_removal_never_deletes_real_agent_folder(self):

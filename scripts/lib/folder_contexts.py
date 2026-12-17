@@ -138,6 +138,41 @@ def match(entries, path):
     return best[1] if best else None
 
 
+def repository_context(path):
+    """Return (context, source) from Git's marker, or None outside a repository."""
+    inside = subprocess.run(["git", "-C", path, "rev-parse", "--git-dir"], text=True, capture_output=True)
+    if inside.returncode != 0:
+        if "not a git repository" in inside.stderr:
+            return None
+        message = (inside.stderr.strip() or "git failed").splitlines()[0]
+        raise ContextError(f"could not read the Git configuration: {message}")
+    result = subprocess.run(["git", "-C", path, "config", "--show-scope", "--show-origin", "--get",
+                             "dotfiles.context"], text=True, capture_output=True)
+    if result.returncode == 1:
+        return "personal", "no marker"
+    if result.returncode != 0:
+        message = (result.stderr.strip() or "git failed").splitlines()[0]
+        raise ContextError(f"could not read dotfiles.context: {message}")
+    scope, _, rest = result.stdout.rstrip("\n").partition("\t")
+    origin, _, value = rest.partition("\t")
+    if value not in KINDS:
+        raise ContextError(f"dotfiles.context must be work or personal, not {value!r} ({origin})")
+    full = None
+    if origin.startswith("file:"):
+        location = origin[len("file:"):]
+        full = os.path.realpath(location if location.startswith("/") else os.path.join(path, location))
+    identities = {os.path.realpath(identity_file(kind)) for kind in KINDS}
+    if full in identities:
+        source = display(full)
+    elif scope in ("local", "worktree"):
+        source = "repository setting"
+    elif scope == "command":
+        source = "git -c"
+    else:
+        source = display(full) if full else origin
+    return value, source
+
+
 def git(*args, check=True):
     result = subprocess.run(["git", *map(str, args)], text=True, capture_output=True)
     if check and result.returncode != 0:

@@ -62,7 +62,8 @@ Only older Copilot extracted packages support cleanup; conversations do not.
 The report separates conversation artifacts, shared databases, installed
 packages and caches. It uses file metadata only: no conversation bodies,
 database queries or provider commands. Provider home overrides (`COPILOT_HOME`,
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are honoured; symlinks are not followed.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are honoured, and Copilot's clean home is
+reported in its own section when it exists; symlinks are not followed.
 Configuration, installed plugins and source/worktree folders are outside the
 scan. Missing known paths are omitted; inaccessible paths have unknown sizes.
 
@@ -147,7 +148,8 @@ kept ones by reason; `--verbose` adds IDs and per-chat reasons. Any incomplete
 inspection changes nothing. After confirmation the plan is rebuilt, and nothing
 changes if it differs from the preview.
 
-**Copilot** selects CLI-only chats in `~/.copilot/session-state` whose newest
+**Copilot** selects CLI-only chats in `~/.copilot/session-state` (or `$COPILOT_HOME`;
+the [clean home](../README.md#copilot-homes) is not covered) whose newest
 `workspace.yaml` `updated_at` and `events.jsonl` modification are older than the
 cutoff. It keeps:
 

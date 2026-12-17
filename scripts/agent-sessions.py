@@ -53,7 +53,7 @@ def read_session(marker, starts, now):
         return None
     name, _, claim = marker.name.partition(".")
     if agent_sessions.restoration_record(lines, []) is None:
-        launcher, pid = (lines[1], lines[3]) if len(lines) in (7, 8) else ("", "")
+        launcher, pid = (lines[1], lines[3]) if len(lines) in (7, 8, 9) else ("", "")
         return Session(name, "", "", launcher, pid, "Invalid record")
     observations = []
     for path in (marker.parent / f"{name}.current", Path.home() / ".cache/agent-sessions" / name):
@@ -66,7 +66,7 @@ def read_session(marker, starts, now):
     live = pid in starts and (not started or starts[pid] == " ".join(started.split()))
     history = False
     if session:
-        home = agent_sessions.agent_home(agent)
+        home = agent_sessions.record_home(record)
         history = ((home / "session-state" / session / "events.jsonl").is_file() if agent == "copilot"
                    else any((home / "projects").glob(f"*/{session}.jsonl")))
     if claim:

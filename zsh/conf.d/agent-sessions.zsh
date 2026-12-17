@@ -14,12 +14,50 @@
 # --allow-all for Copilot and --dangerously-skip-permissions for Claude Code.
 # `command cplt`, `command copilot` or `command claude` skips the wrappers;
 # CPLT_NO_RESUME=1 turns off resuming.
+#
+# On work Macs each Copilot session gets its home from the folder it starts
+# in (-C, cplt -d, else the current folder): ~/.copilot for work folders, the
+# clean home for the rest, as scripts/copilot-home.py decides. --work picks
+# the work home for one session, an exported COPILOT_HOME always wins, and
+# the record keeps the home, so restoring resumes the session from it.
 
 _agent_sessions_dir=${XDG_STATE_HOME:-$HOME/.local/state}/agent-sessions
-_agent_sessions_copilot=${COPILOT_HOME:-$HOME/.copilot}/session-state
-_agent_sessions_logs=${COPILOT_HOME:-$HOME/.copilot}/logs
 _agent_sessions_claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 _agent_sessions_observed=$HOME/.cache/agent-sessions
+_agent_sessions_scripts=${${(%):-%x}:A:h:h:h}/scripts
+
+# Usage: _agent_session_copilot_home <folder> [work]
+# Sets REPLY to the Copilot home for a session started in folder, and fails
+# with a message when the folder's context cannot be read.
+_agent_session_copilot_home() {
+  emulate -L zsh
+  local profile_file=$HOME/.config/dotfiles/profile profile
+  REPLY=
+  if [[ -n $COPILOT_HOME ]]; then
+    REPLY=$COPILOT_HOME
+    return 0
+  fi
+  # Without a profile, on personal Macs, or with --work, the session uses
+  # ~/.copilot; anything else, including an invalid profile, goes to the
+  # script, which classifies the folder or reports the error.
+  [[ -e $profile_file || -L $profile_file ]] && profile=$(<$profile_file 2>/dev/null)
+  if [[ -n $2 || $profile == personal ]] || [[ ! -e $profile_file && ! -L $profile_file ]]; then
+    REPLY=$HOME/.copilot
+    return 0
+  fi
+  REPLY=$(python3 "$_agent_sessions_scripts/copilot-home.py" -- "$1") && [[ -n $REPLY ]]
+}
+
+# Usage: _agent_session_record_home <record>
+# Sets REPLY to the Copilot home kept in a record's ninth line. Records from
+# before homes were kept used the home the shell had then.
+_agent_session_record_home() {
+  emulate -L zsh
+  local line
+  REPLY=
+  [[ -f $1 ]] && { repeat 8 IFS= read -r line; IFS= read -r REPLY } < "$1"
+  [[ -n $REPLY ]] || REPLY=${COPILOT_HOME:-$HOME/.copilot}
+}
 
 # Prints when a process started, which tells a live shell apart from a later
 # process that reuses its PID.
@@ -74,10 +112,12 @@ _agent_session_capture() {
   emulate -L zsh -o extended_glob
   zmodload -F zsh/stat b:zstat
   local marker=$1 agent=$2 mode=${3:-live} pid started sampled=0 stamp lock file current
-  local activity newest=0 tmp
+  local activity newest=0 tmp home
   local -a locks logs mtime match fallback
   local -A starts
   [[ -f $marker ]] || return 1
+  _agent_session_record_home "$marker"
+  home=$REPLY
   if [[ -f $marker.pids ]]; then
     {
       IFS= read -r sampled
@@ -100,7 +140,7 @@ _agent_session_capture() {
   elif (( $#starts )); then
     # The log's creation timestamp must belong to the sampled process
     # generation. A later process reusing its PID has a different prefix.
-    logs=("$_agent_sessions_logs"/process-*-(${~${(j:|:)${(k)starts}}})(|.<->).log(N.om))
+    logs=("$home"/logs/process-*-(${~${(j:|:)${(k)starts}}})(|.<->).log(N.om))
     for file in $logs; do
       [[ ${file:t} =~ '^process-([0-9]+)-([0-9]+)(\.[0-9]+)?\.log$' ]] || continue
       stamp=$match[1] pid=$match[2]
@@ -110,7 +150,7 @@ _agent_session_capture() {
     done
     if ! _agent_session_is_uuid "$current"; then
       current=
-      locks=("$_agent_sessions_copilot"/*/inuse.(${~${(j:|:)${(k)starts}}}).lock(N))
+      locks=("$home"/session-state/*/inuse.(${~${(j:|:)${(k)starts}}}).lock(N))
       for lock in $locks; do
         pid=${${lock:t}#inuse.}
         pid=${pid%.lock}
@@ -255,14 +295,51 @@ _agent_session_expired() {
 # Usage: _agent_session_run <command> <agent> <command args> -- <agent args>
 # Runs the agent itself, or puts `--` and the permission flag before the
 # agent's arguments for cplt. REPLY names the new record if a hangup kept it.
+# Copilot runs with the home in _agent_session_home when restoring, else the
+# one its start folder chooses, or the work home when _agent_session_work is set.
 _agent_session_run() {
   emulate -L zsh
   local launcher=$1 agent=$2 sep id tracked marker follower ret tty fd arg model folder resolved best resuming session_id_arg prev
+  local home start
   shift 2
   sep=${@[(i)--]}
   local -a launcher_args=("${@[1,sep-1]}") agent_args=("${@[sep+1,-1]}")
-  local -a context_args
+  local -a context_args home_args
   local -x DOTFILES_AGENT_SESSION= DOTFILES_AGENT_KIND=$agent
+
+  if [[ $agent == copilot ]]; then
+    home=$_agent_session_home
+    if [[ -z $home ]]; then
+      # The session starts in Copilot's -C folder, else cplt's project folder.
+      start=$PWD prev=
+      if [[ $launcher == cplt ]]; then
+        for arg in "${launcher_args[@]}"; do
+          [[ $prev == (-d|--project-dir) ]] && start=$arg
+          [[ $arg == --project-dir=* ]] && start=${arg#*=}
+          prev=$arg
+        done
+        prev=
+      fi
+      for arg in "${agent_args[@]}"; do
+        [[ $arg == -- ]] && break
+        [[ $prev == -C ]] && start=$arg
+        prev=$arg
+      done
+      prev=
+      [[ $start == /* ]] || start=$PWD/$start
+      _agent_session_copilot_home "$start" $_agent_session_work || return 1
+      home=$REPLY
+    fi
+    # Copilot reads ~/.agents/skills only without COPILOT_HOME, so the wrapper
+    # never exports it for the work home, and leaves an exported one as it is.
+    # A restore uses its recorded home, not another exported one.
+    if [[ $home == "$HOME/.copilot" ]]; then
+      [[ -n $_agent_session_home && -n ${COPILOT_HOME+set} ]] && local +x COPILOT_HOME= && unset COPILOT_HOME
+    elif [[ $home != "$COPILOT_HOME" ]]; then
+      local -x COPILOT_HOME=$home
+      [[ $launcher == cplt ]] && home_args=(--pass-env COPILOT_HOME --allow-write-state "$home")
+    fi
+  fi
 
   # Resume selectors must leave model selection to the saved session.
   for arg in "${agent_args[@]}"; do
@@ -281,7 +358,7 @@ _agent_session_run() {
     esac
   done
   if [[ -n $session_id_arg ]] && _agent_session_is_uuid "$session_id_arg" \
-      && [[ -f $_agent_sessions_copilot/$session_id_arg/events.jsonl ]]; then
+      && [[ -f $home/session-state/$session_id_arg/events.jsonl ]]; then
     resuming=1
   fi
   if [[ $agent == copilot && -z $_agent_session_restoring && -z $resuming ]]; then
@@ -329,7 +406,7 @@ _agent_session_run() {
     # Named per launch, so a claimed record is never recreated under the
     # name another restored terminal may be about to claim.
     marker=$_agent_sessions_dir/${(L)$(uuidgen)}
-    print -r -- "${PWD:A}"$'\n'"$launcher"$'\n'"${(j: :)${(q)launcher_args[@]}}"$'\n'$$$'\n'"$(_agent_session_started $$)"$'\n'"$id"$'\n'"$agent"$'\n'"${TERM_PROGRAM:-unknown}" > "$marker"
+    print -r -- "${PWD:A}"$'\n'"$launcher"$'\n'"${(j: :)${(q)launcher_args[@]}}"$'\n'$$$'\n'"$(_agent_session_started $$)"$'\n'"$id"$'\n'"$agent"$'\n'"${TERM_PROGRAM:-unknown}"$'\n'"$home" > "$marker"
     DOTFILES_AGENT_SESSION=${marker:t}
     context_args=(--pass-env DOTFILES_AGENT_SESSION --pass-env DOTFILES_AGENT_KIND)
     _agent_session_follow "$marker" $$ $agent </dev/null >/dev/null 2>&1 &!
@@ -345,9 +422,9 @@ _agent_session_run() {
     if [[ $launcher != cplt ]]; then
       command $agent "${agent_args[@]}"
     elif [[ $agent == claude ]]; then
-      command cplt "${launcher_args[@]}" "${context_args[@]}" -- --dangerously-skip-permissions "${agent_args[@]}"
+      command cplt "${launcher_args[@]}" "${context_args[@]}" "${home_args[@]}" -- --dangerously-skip-permissions "${agent_args[@]}"
     else
-      command cplt "${launcher_args[@]}" "${context_args[@]}" -- --allow-all "${agent_args[@]}"
+      command cplt "${launcher_args[@]}" "${context_args[@]}" "${home_args[@]}" -- --allow-all "${agent_args[@]}"
     fi
     ret=$?
   } always {
@@ -369,11 +446,31 @@ _agent_session_run() {
 if (( $+commands[copilot] )); then
   copilot() {
     emulate -L zsh
-    case $1 in
-      app|login|help|init|config|update|version|workflow|sessions|memories|plugin|mcp|skill|instruction|lsp|sandbox|completion|-h|--help|-v|--version)
-        command copilot "$@"
+    local _agent_session_work arg
+    local -a args
+    # --work before any -- picks the work home; Copilot itself never sees it.
+    for arg in "$@"; do
+      if [[ $arg == -- ]] || (( ${args[(I)--]} )); then
+        args+=("$arg")
+      elif [[ $arg == --work ]]; then
+        _agent_session_work=1
+      else
+        args+=("$arg")
+      fi
+    done
+    case $args[1] in
+      app|help|update|version|completion|-h|--help|-v|--version)
+        command copilot "${args[@]}"
         ;;
-      *) _agent_session_run copilot copilot -- "$@" ;;
+      login|init|config|workflow|sessions|memories|plugin|mcp|skill|instruction|lsp|sandbox)
+        _agent_session_copilot_home "$PWD" $_agent_session_work || return 1
+        if [[ $REPLY == "$HOME/.copilot" ]]; then
+          command copilot "${args[@]}"
+        else
+          COPILOT_HOME=$REPLY command copilot "${args[@]}"
+        fi
+        ;;
+      *) _agent_session_run copilot copilot -- "${args[@]}" ;;
     esac
   }
 fi
@@ -397,9 +494,15 @@ if (( $+commands[cplt] )); then
   # option value is a cplt subcommand, which runs unchanged.
   cplt() {
     emulate -L zsh
-    local arg agent prev sep help line
-    local -a match
+    local arg agent prev sep help line _agent_session_work
+    local -a match args
     local -A value_flags
+    # --work before -- picks Copilot's work home; cplt itself never sees it.
+    sep=${@[(i)--]}
+    for arg in "${@[1,sep-1]}"; do
+      [[ $arg == --work ]] && _agent_session_work=1 || args+=("$arg")
+    done
+    set -- "${args[@]}" "${@[sep,-1]}"
     sep=${@[(i)--]}
     help=$(command cplt --help) || {
       print -u2 -- "Error: could not read cplt options."
@@ -529,8 +632,8 @@ _agent_session_resume() {
   add-zsh-hook -d precmd _agent_session_resume
   _agent_session_stop_waiting
   [[ -t 0 && -z $CPLT_NO_RESUME && -z $__CPLT_WRAPPED && -d $_agent_sessions_dir ]] || return
-  local f cwd launcher line pid started claim id agent app activity file owner ret=0
-  local _agent_session_resume_claim
+  local f cwd launcher line pid started claim id agent app home activity file owner ret=0
+  local _agent_session_resume_claim _agent_session_home
   # Automatic restores leave model selection to the saved session.
   local _agent_session_restoring=1
   local -a launcher_args resume claims
@@ -551,10 +654,12 @@ _agent_session_resume() {
     esac
   done
   for f in "$_agent_sessions_dir"/^*.*(N.Om); do
-    cwd= launcher= line= pid= started= id= agent= app=
+    cwd= launcher= line= pid= started= id= agent= app= home=
     { IFS= read -r cwd; IFS= read -r launcher; IFS= read -r line; IFS= read -r pid
       IFS= read -r started; IFS= read -r id; IFS= read -r agent
-      IFS= read -r app } < "$f"
+      IFS= read -r app; IFS= read -r home } < "$f"
+    # Records from before homes were kept used the home the shell had then.
+    [[ -n $home ]] || home=${COPILOT_HOME:-$HOME/.copilot}
     [[ $pid == <-> ]] && kill -0 $pid 2>/dev/null &&
       [[ -z $started || $started == "$(_agent_session_started $pid)" ]] && continue
     _agent_session_latest "$f" "$f"
@@ -605,13 +710,14 @@ _agent_session_resume() {
       print -P "%F{cyan}Resuming Claude Code session $id%f"
       resume=(--resume "$id")
     else
-      if [[ ! -f $_agent_sessions_copilot/$id/events.jsonl ]]; then
+      if [[ ! -f $home/session-state/$id/events.jsonl ]]; then
         rm -f -- "$claim"
         _agent_session_forget "$f"
         continue
       fi
       print -P "%F{cyan}Resuming Copilot session $id%f"
       resume=(--resume="$id")
+      _agent_session_home=$home
     fi
     _agent_session_resume_claim=$claim
     REPLY=

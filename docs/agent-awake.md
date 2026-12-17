@@ -29,7 +29,9 @@ Each agent gets hooks that run `scripts/agent-awake.py --hook`:
 | Claude Code (also in `cplt`) | `UserPromptSubmit` | `PreToolUse` | `PostToolUse`, `PostToolUseFailure` | `Stop`, permission and idle prompts; `SessionEnd` releases all | `SubagentStart`, `SubagentStop` |
 | Codex CLI and app | `UserPromptSubmit` | `PreToolUse` | `PostToolUse` | `Stop`, `PermissionRequest`; `Interrupt` and `SessionEnd` release all | `SubagentStart`, `SubagentStop` |
 
-Copilot's hooks are in `~/.copilot/hooks/agent-awake.json`; Claude's are merged
+Copilot's hooks are in `~/.copilot/hooks/agent-awake.json`, and in the clean
+home's `hooks/` on work Macs ([Copilot homes](../README.md#copilot-homes));
+`dotfiles-update` copies them into a clean home created later. Claude's are merged
 into `~/.claude/settings.json` and Codex's into `~/.codex/hooks.json`, leaving
 other hooks alone.
 

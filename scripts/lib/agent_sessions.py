@@ -7,6 +7,11 @@ from pathlib import Path
 import re
 from typing import NamedTuple
 
+try:
+    from . import copilot_homes
+except ImportError:
+    import copilot_homes
+
 
 UUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
 
@@ -21,11 +26,12 @@ class RestorationRecord(NamedTuple):
     session: str
     observed: frozenset
     invalid_observation: bool
+    home: str
 
 
 def restoration_record(lines, observations):
     """Parse marker and observation metadata without resolving titles or transcripts."""
-    if len(lines) not in (7, 8):
+    if len(lines) not in (7, 8, 9):
         return None
     cwd, launcher, _, pid, started, initial, agent = lines[:7]
     if not cwd or launcher not in ("copilot", "claude", "cplt") \
@@ -47,13 +53,24 @@ def restoration_record(lines, observations):
         valid.sort(key=lambda item: item[0], reverse=True)
         session = valid[0][1]
     return RestorationRecord(cwd, launcher, pid, started, agent,
-                             lines[7] if len(lines) == 8 else "",
-                             session, frozenset(observed), invalid)
+                             lines[7] if len(lines) >= 8 else "",
+                             session, frozenset(observed), invalid,
+                             lines[8] if len(lines) == 9 else "")
 
 
 def agent_home(agent):
     variable = {"copilot": "COPILOT_HOME", "claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}[agent]
     return Path(os.environ.get(variable) or Path.home() / f".{agent}")
+
+
+def record_home(record):
+    """The home a recorded session stores its history in; records before homes switched use the default."""
+    return Path(record.home) if record.home else agent_home(record.agent)
+
+
+def agent_homes(agent):
+    """Every home of an agent that reports should search: Copilot has a clean home on work Macs."""
+    return copilot_homes.homes() if agent == "copilot" else [agent_home(agent)]
 
 
 def lines_from_end(path, limit=64 << 20):
@@ -92,12 +109,15 @@ def session_name(agent, session):
         return None
     home = agent_home(agent)
     if agent == "copilot":
-        try:
-            for line in (home / "session-state" / session / "workspace.yaml").read_text().splitlines():
-                if line.startswith("name:"):
-                    return line[5:].strip().strip("'\"") or None
-        except OSError:
+        for home in agent_homes(agent):
+            try:
+                for line in (home / "session-state" / session / "workspace.yaml").read_text().splitlines():
+                    if line.startswith("name:"):
+                        return line[5:].strip().strip("'\"") or None
+            except OSError:
+                continue
             return None
+        return None
     if agent == "codex":
         for entry in json_lines_from_end(home / "session_index.jsonl", session):
             if entry.get("id") == session and entry.get("thread_name"):

@@ -52,6 +52,8 @@ if Path(sys.argv[0]).name == "cplt" and args[:3] == ["config", "get", "sandbox.a
     sys.exit(0)
 with open(os.environ["AGENT_TEST_LOG"], "a") as log:
     log.write(json.dumps([Path(sys.argv[0]).name, os.getcwd()] + args) + "\\n")
+with open(os.environ["AGENT_TEST_LOG"] + ".homes", "a") as log:
+    log.write(json.dumps(os.environ.get("COPILOT_HOME")) + "\\n")
 if os.environ.get("AGENT_TEST_FAIL_EARLY"):
     sys.exit(3)
 session = os.environ.get("AGENT_TEST_INITIAL_SESSION")
@@ -89,7 +91,7 @@ if agent == "claude":
         time.sleep(30)
     (home / "sessions" / f"{os.getpid()}.json").unlink(missing_ok=True)
     sys.exit(int(os.environ.get("AGENT_TEST_STATUS", "0")))
-home = Path(os.environ["COPILOT_HOME"])
+home = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 (home / "logs").mkdir(parents=True, exist_ok=True)
 process_log = home / "logs" / f"process-{int(time.time() * 1000)}-{os.getpid()}.log"
 for i, target in enumerate(([session] if session else []) + switches):
@@ -302,20 +304,23 @@ class AgentSessionsTest(unittest.TestCase):
             time.sleep(0.05)
 
     def write_marker(self, session_id, cwd, launcher="cplt", args="", age=0, pid=99999999, started="",
-                     events=True, agent="copilot", app=None):
+                     events=True, agent="copilot", app=None, home=None, store=None):
+        """home is the recorded Copilot home; store is where the session is, by default that home."""
         if events and agent == "claude":
             folder = self.tmp / "claude/projects/-project"
             folder.mkdir(parents=True, exist_ok=True)
             (folder / f"{session_id}.jsonl").touch()
         elif events:
-            folder = self.tmp / "copilot/session-state" / session_id
+            folder = Path(store or home or self.tmp / "copilot") / "session-state" / session_id
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "events.jsonl").write_text("{}\n")
         self.sessions.mkdir(parents=True, exist_ok=True)
         marker = self.sessions / str(uuid.uuid4())
         marker.write_text(f"{cwd}\n{launcher}\n{args}\n{pid}\n{started}\n{session_id}\n{agent}\n")
-        if app is not None:
-            marker.write_text(marker.read_text() + f"{app}\n")
+        if app is not None or home is not None:
+            marker.write_text(marker.read_text() + f"{app or ''}\n")
+        if home is not None:
+            marker.write_text(marker.read_text() + f"{home}\n")
         stamp = time.time() - age
         os.utime(marker, (stamp, stamp))
         return marker
@@ -1291,6 +1296,109 @@ _agent_session_follow "{marker}" $$ copilot
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.markers(), [])
 
+
+    def work_mac(self):
+        """A work Mac without an exported COPILOT_HOME, with a work repository in self.work."""
+        del self.env["COPILOT_HOME"]
+        profile = self.tmp / ".config/dotfiles/profile"
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text("work\n")
+        self.work = self.tmp / "work"
+        self.git_repository(self.work, "work")
+        return self.tmp / ".copilot", self.tmp / ".local/share/dotfiles/copilot-clean"
+
+    def git_repository(self, path, context):
+        subprocess.run(["git", "init", "-q", str(path)], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(path), "config", "dotfiles.context", context], env=self.env, check=True)
+
+    def homes(self):
+        """The COPILOT_HOME each agent call ran with, None when it was not exported."""
+        path = Path(f"{self.log}.homes")
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_work_mac_starts_copilot_in_the_home_of_its_start_folder(self):
+        work, clean = self.work_mac()
+        self.run_zsh(f"cd {self.work} && copilot && cd {self.project} && copilot && copilot --work -p hi"
+                     f" && copilot -C {self.work}")
+        self.assertEqual(self.homes(), [None, str(clean), None, None])
+        self.assertEqual(self.args()[2], ["copilot", "-p", "hi"])
+        self.assertTrue((work / "session-state").is_dir())
+        self.assertTrue((clean / "session-state").is_dir())
+
+    def test_work_mac_gives_cplt_the_clean_home_only_when_it_uses_it(self):
+        _, clean = self.work_mac()
+        self.run_zsh(f"cplt && cplt -d {self.work} && cd {self.work} && cplt --work --project-dir={self.project}"
+                     f" && cplt -d {self.work} -- -C {self.project}")
+        before = [call[:call.index("--")] for call in self.args()]
+        self.assertEqual(before, [
+            ["cplt", *CONTEXT, "--pass-env", "COPILOT_HOME", "--allow-write-state", str(clean)],
+            ["cplt", "-d", str(self.work), *CONTEXT],
+            ["cplt", f"--project-dir={self.project}", *CONTEXT],
+            # Copilot's own -C decides where the session starts.
+            ["cplt", "-d", str(self.work), *CONTEXT, "--pass-env", "COPILOT_HOME", "--allow-write-state", str(clean)],
+        ])
+        self.assertEqual(self.homes(), [str(clean), None, None, str(clean)])
+
+
+    def test_copilot_home_subcommands_follow_the_folder_and_others_run_unchanged(self):
+        _, clean = self.work_mac()
+        self.run_zsh("copilot mcp list && copilot --work mcp list && copilot --version")
+        self.assertEqual(self.args(), [["copilot", "mcp", "list"]] * 2 + [["copilot", "--version"]])
+        self.assertEqual(self.homes(), [str(clean), None, None])
+
+    def test_homes_do_not_switch_without_a_work_profile_or_with_an_exported_home(self):
+        self.git_repository(self.project, "unknown")
+        self.run_zsh("copilot")
+        del self.env["COPILOT_HOME"]
+        self.run_zsh("copilot")
+        profile = self.tmp / ".config/dotfiles/profile"
+        profile.parent.mkdir(parents=True)
+        profile.write_text("personal\n")
+        self.run_zsh("copilot")
+        self.assertEqual(self.homes(), [str(self.tmp / "copilot"), None, None])
+
+    def test_unreadable_folder_context_stops_the_launch(self):
+        self.work_mac()
+        self.git_repository(self.project, "unknown")
+        result = self.run_zsh("copilot; print status=$?; cplt; print status=$?")
+        self.assertEqual(result.stdout, "status=1\nstatus=1\n")
+        self.assertIn("Error: could not choose a Copilot home", result.stderr)
+        self.assertIn("dotfiles.context must be work or personal", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_restore_resumes_from_the_recorded_home(self):
+        work, clean = self.work_mac()
+        # The record wins over the folder: the work repository's session is in the clean home.
+        self.write_marker(ID_A, self.work, home=clean)
+        # Records from before homes were kept are in the work home.
+        self.write_marker(ID_B, self.project, launcher="copilot", store=work)
+        self.open_and_close(self.work)
+        self.open_and_close(self.project)
+        # Another exported home does not redirect a restore away from its recorded home.
+        elsewhere = str(self.tmp / "elsewhere")
+        self.write_marker(ID_A, self.work, home=clean)
+        self.write_marker(ID_B, self.project, launcher="copilot", home=work)
+        self.open_and_close(self.work, COPILOT_HOME=elsewhere)
+        self.open_and_close(self.project, COPILOT_HOME=elsewhere)
+        resume_a = ["cplt", "--agent", "copilot", *CONTEXT, "--pass-env", "COPILOT_HOME", "--allow-write-state",
+                    str(clean), "--", "--allow-all", f"--resume={ID_A}"]
+        self.assertEqual(self.args(), [resume_a, ["copilot", f"--resume={ID_B}"]] * 2)
+        self.assertEqual(self.homes(), [str(clean), None] * 2)
+
+    def test_record_keeps_the_home_a_closed_terminal_resumes_from(self):
+        work, _ = self.work_mac()
+        pid, fd = self.interactive_shell(self.project, AGENT_TEST_HANG="1")
+        os.write(fd, b"copilot --work\n")
+        self.wait_for_calls(fd, 1)
+        session_id = self.calls()[0][-1]
+        self.drain(fd, lambda _: self.recorded() == [session_id, f"{session_id}.current"])
+        self.hang_up(pid, fd)
+        self.assertEqual(self.record(session_id).read_text().split("\n")[8], str(work))
+
+        self.open_and_close(self.project)
+        self.assertEqual(self.args()[1], ["copilot", f"--resume={session_id}"])
+        self.assertEqual(self.homes(), [None, None])
+        self.assertEqual(self.markers(), [])
 
 if __name__ == "__main__":
     unittest.main()

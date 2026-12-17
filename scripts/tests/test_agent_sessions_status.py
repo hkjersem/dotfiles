@@ -39,18 +39,19 @@ class SessionStatusTests(unittest.TestCase):
         self.starts = {}
         self.number = 0
 
-    def marker(self, *, session=ID_A, agent="copilot", launcher=None, age=0, claim="", pid="4242"):
+    def marker(self, *, session=ID_A, agent="copilot", launcher=None, age=0, claim="", pid="4242", home=None):
         self.number += 1
         name = f"00000000-0000-4000-8000-{self.number:012d}"
         self.directory.mkdir(parents=True, exist_ok=True)
         path = self.directory / (name + (f".{claim}" if claim else ""))
         path.write_text(f"{self.home}/project-{self.number}\n{launcher or agent}\n\n"
-                        f"{pid}\n{STARTED}\n{session}\n{agent}\n")
+                        f"{pid}\n{STARTED}\n{session}\n{agent}\n"
+                        + (f"iTerm.app\n{home}\n" if home else ""))
         os.utime(path, (NOW - age,) * 2)
         return path
 
-    def history(self, session=ID_A, agent="copilot", title=None):
-        home = cli.agent_sessions.agent_home(agent)
+    def history(self, session=ID_A, agent="copilot", title=None, home=None):
+        home = home or cli.agent_sessions.agent_home(agent)
         if agent == "copilot":
             directory = home / "session-state" / session
             directory.mkdir(parents=True, exist_ok=True)
@@ -222,6 +223,12 @@ class SessionStatusTests(unittest.TestCase):
                                           (ID_B, "claude", "Custom Claude home")):
                 row = self.read(self.marker(session=session, agent=agent))
                 self.assertEqual((row.status, row.title), ("Waiting to restore", title))
+
+    def test_recorded_clean_home_supplies_history_and_title(self):
+        clean = self.home / ".local/share/dotfiles/copilot-clean"
+        self.history(title="Personal chat", home=clean)
+        row = self.read(self.marker(home=clean))
+        self.assertEqual((row.status, row.title, row.app), ("Waiting to restore", "Personal chat", "iTerm.app"))
 
     def test_empty_state_does_not_run_ps_or_create_a_directory(self):
         with patch.object(cli, "process_starts", side_effect=AssertionError("must not run ps")):

@@ -514,6 +514,28 @@ else
 fi
 section_end
 
+# ──────────────────────────────────────────────────────
+# 8. COPILOT HOMES
+# ──────────────────────────────────────────────────────
+# On work Macs, personal and unlisted folders use a clean Copilot home. The check also catches
+# leaks between the homes, missing sandbox access and a Copilot flag that clashes with --work.
+if command -v copilot >/dev/null 2>&1; then
+    section_start "Copilot homes"
+    if copilot_homes_report=$(python3 "$DOTFILES/scripts/sync-copilot-clean-home.py" --check 2>&1); then
+        while IFS=$'\t' read -r kind message; do
+            case "$kind" in
+                ok) ok "$message" ;;
+                warn) warn "$message" ;;
+                info) info "$message" ;;
+            esac
+        done <<< "$copilot_homes_report"
+        [ ${#SECTION_OUTPUT[@]} -gt 0 ] || info "One Copilot home for every folder; homes switch only on work Macs"
+    else
+        fail "Copilot home check failed: $copilot_homes_report"
+    fi
+    section_end
+fi
+
 # agent-awake is opt-in per Mac, so it is only checked where it is installed. Its root helper runs a
 # root-owned copy of the script, which a pull does not update. Tests point these paths elsewhere.
 AGENT_AWAKE_PLIST=${AGENT_AWAKE_PLIST:-/Library/LaunchDaemons/com.hkjersem.agent-awake.plist}
@@ -529,7 +551,7 @@ if [ -f "$AGENT_AWAKE_PLIST" ]; then
 fi
 
 # ──────────────────────────────────────────────────────
-# 8. SKILLS (npx skills — github.com/vercel-labs/skills)
+# 9. SKILLS (npx skills — github.com/vercel-labs/skills)
 # ──────────────────────────────────────────────────────
 # shellcheck source=scripts/audit-skills.sh
 source "$DOTFILES/scripts/audit-skills.sh"

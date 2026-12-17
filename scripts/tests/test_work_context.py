@@ -14,6 +14,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/work-context.py"
+COPILOT_HOME_SCRIPT = REPO / "scripts/copilot-home.py"
 BEGIN = "# --- BEGIN setup-git-local.sh ---"
 END = "# --- END setup-git-local.sh ---"
 WORK_EMAIL = "work@example.invalid"
@@ -132,6 +133,32 @@ class WorkContextTests(unittest.TestCase):
         status = self.run_command(cwd=other)
         self.assertIn("personal  (no marker)", status.stdout)
         self.assertIn("none; unlisted folders are personal", status.stdout)
+
+    def copilot_home(self, path, *flags):
+        env = {key: value for key, value in self.env.items() if key != "COPILOT_HOME"}
+        result = subprocess.run([sys.executable, str(COPILOT_HOME_SCRIPT), *flags, str(path)], env=env,
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_copilot_home_follows_folder_rules_outside_repositories_on_work_macs(self):
+        work, clean = str(self.home / ".copilot"), str(self.home / ".local/share/dotfiles/copilot-clean")
+        listed, exception = self.dev / "team", self.dev / "side"
+        listed.mkdir(parents=True)
+        exception.mkdir()
+        self.write_contexts("work ~/Developer\npersonal ~/Developer/side\n")
+        self.assertEqual([self.copilot_home(path) for path in (listed, exception, self.home)], [work] * 3)
+        profile = self.home / ".config/dotfiles/profile"
+        profile.write_text("work\n")
+        self.assertEqual([self.copilot_home(path) for path in (listed, exception, self.home)], [work, clean, clean])
+        self.assertEqual(self.copilot_home(self.home, "--work"), work)
+        self.write_work_identity()
+        status = self.run_command(cwd=exception)
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn("Copilot home           ~/.local/share/dotfiles/copilot-clean", status.stdout)
+        profile.write_text("personal\n")
+        self.assertEqual(self.copilot_home(exception), work)
+        self.assertIn("homes switch only on work Macs", self.run_command(cwd=exception).stdout)
 
     def test_worktree_follows_its_main_repository(self):
         self.write_work_identity()

@@ -381,10 +381,10 @@ if [ -n "$SKILLS_PROFILE" ] && command -v jq >/dev/null 2>&1; then
     work_dir=$(skills_location_dir work)
     if [ "$SKILLS_PROFILE" = work ] && [ -n "$(ls -A "$work_dir" 2>/dev/null)" ]; then
         skills_work_registered \
-            || warn "work collection not registered with Copilot — run: bash scripts/sync-agent-skills.sh"
+            || warn "work collection not registered in Copilot's work home — run: bash scripts/sync-agent-skills.sh"
     elif skills_work_registered; then
         collections_present=1
-        warn "work collection still registered with Copilot — run: bash scripts/sync-agent-skills.sh"
+        warn "work collection still registered in Copilot's work home — run: bash scripts/sync-agent-skills.sh"
     fi
 
     personal_dir=$(skills_location_dir personal)

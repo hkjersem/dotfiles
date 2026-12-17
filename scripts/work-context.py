@@ -10,6 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import command_help
+import copilot_homes
 import folder_contexts as fc
 import output
 
@@ -32,41 +33,6 @@ def confirm(prompt):
 
 def interactive():
     return sys.stdin.isatty() and sys.stdout.isatty()
-
-
-def repository_context(path):
-    """Return (context, source) from Git's marker, or None outside a repository."""
-    inside = subprocess.run(["git", "-C", path, "rev-parse", "--git-dir"], text=True, capture_output=True)
-    if inside.returncode != 0:
-        if "not a git repository" in inside.stderr:
-            return None
-        message = (inside.stderr.strip() or "git failed").splitlines()[0]
-        raise fc.ContextError(f"could not read the Git configuration: {message}")
-    result = subprocess.run(["git", "-C", path, "config", "--show-scope", "--show-origin", "--get",
-                             "dotfiles.context"], text=True, capture_output=True)
-    if result.returncode == 1:
-        return "personal", "no marker"
-    if result.returncode != 0:
-        message = (result.stderr.strip() or "git failed").splitlines()[0]
-        raise fc.ContextError(f"could not read dotfiles.context: {message}")
-    scope, _, rest = result.stdout.rstrip("\n").partition("\t")
-    origin, _, value = rest.partition("\t")
-    if value not in fc.KINDS:
-        raise fc.ContextError(f"dotfiles.context must be work or personal, not {value!r} ({origin})")
-    full = None
-    if origin.startswith("file:"):
-        location = origin[len("file:"):]
-        full = os.path.realpath(location if location.startswith("/") else os.path.join(path, location))
-    identities = {os.path.realpath(fc.identity_file(kind)) for kind in fc.KINDS}
-    if full in identities:
-        source = fc.display(full)
-    elif scope in ("local", "worktree"):
-        source = "repository setting"
-    elif scope == "command":
-        source = "git -c"
-    else:
-        source = fc.display(full) if full else origin
-    return value, source
 
 
 def existing_folder(text):
@@ -105,7 +71,7 @@ def status(args):
     rule = fc.match(entries, path)
     output.section("Work context")
     output.context(fc.display(path))
-    repository = repository_context(path)
+    repository = fc.repository_context(path)
     if repository:
         kind, source = repository
         output.row("info", "Context", f"{kind}  ({source})")
@@ -116,6 +82,15 @@ def status(args):
         output.row("info", "Folder rule", f"{rule.kind} {fc.display(rule.path)}")
     else:
         output.row("info", "Folder rule", "none; unlisted folders are personal")
+    try:
+        switching = copilot_homes.switching()
+    except copilot_homes.HomeError as error:
+        output.row("warn", "Copilot home", str(error))
+    else:
+        if switching:
+            output.row("info", "Copilot home", fc.display(copilot_homes.context_home(kind)))
+        else:
+            output.row("info", "Copilot home", "~/.copilot; homes switch only on work Macs")
     expected = rule.kind if rule else "personal"
     if repository and repository[0] != expected and repository[1] not in ("repository setting", "git -c"):
         output.row("warn", "Mismatch", f"Git says {repository[0]}, the folder list says {expected}")

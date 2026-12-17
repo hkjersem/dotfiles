@@ -386,6 +386,20 @@ class HookFileTests(HomeTestCase):
         self.assertEqual(cli.hooks_state("copilot"), "installed")
         self.assertEqual(cli.hooks_state("claude"), "absent")
 
+    def test_copilot_hooks_also_cover_the_clean_home(self):
+        (self.home / ".copilot").mkdir()
+        clean = self.home / ".local/share/dotfiles/copilot-clean"
+        clean.mkdir(parents=True)
+        cli.add_hooks("copilot")
+        self.assertEqual((clean / "hooks/agent-awake.json").read_text(),
+                         (self.home / ".copilot/hooks/agent-awake.json").read_text())
+        (clean / "hooks/agent-awake.json").write_text("{}")
+        self.assertEqual(cli.hooks_state("copilot", clean / "hooks/agent-awake.json"), "missing")
+        self.assertEqual(cli.hooks_state("copilot"), "installed")
+        self.assertTrue(cli.remove_hooks("copilot"))
+        self.assertFalse((clean / "hooks/agent-awake.json").exists())
+        self.assertFalse((self.home / ".copilot/hooks/agent-awake.json").exists())
+
 
 class DaemonTests(unittest.TestCase):
     def setUp(self):

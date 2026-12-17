@@ -108,9 +108,6 @@ update_installed_tool codex subheader || exit 1
 subheader "Folder contexts"
 python3 ~/.dotfiles/scripts/work-context.py --apply --quiet || step_failed "folder contexts"
 
-subheader "Agent instructions"
-bash ~/.dotfiles/scripts/sync-agent-instructions.sh --quiet || exit 1
-
 if [ -d ~/.dotfiles/agents/skills ];
 then
     subheader "Skills"
@@ -119,6 +116,14 @@ then
     bash ~/.dotfiles/scripts/sync-agent-skills.sh --update || exit 1
     bash ~/.dotfiles/scripts/audit-skills.sh --fix-symlinks --fix-lockfile --quiet || exit 1
 fi
+
+# The clean home registers the skill collections and gets the shared
+# instructions, so it follows the skills and comes before the instructions.
+subheader "Copilot clean home"
+python3 ~/.dotfiles/scripts/sync-copilot-clean-home.py --quiet || step_failed "Copilot clean home"
+
+subheader "Agent instructions"
+bash ~/.dotfiles/scripts/sync-agent-instructions.sh --quiet || exit 1
 update_profile_tools subheader || exit 1
 
 header "Cleanup"

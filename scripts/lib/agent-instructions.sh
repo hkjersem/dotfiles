@@ -12,6 +12,7 @@ AGENT_INSTRUCTION_TARGETS=(
     "Claude Code:$HOME/.claude:CLAUDE.md"
     "Codex:$HOME/.codex:AGENTS.md"
     "Copilot CLI:$HOME/.copilot:copilot-instructions.md"
+    "Copilot CLI (clean home):$HOME/.local/share/dotfiles/copilot-clean:copilot-instructions.md"
 )
 
 # Prints one of:

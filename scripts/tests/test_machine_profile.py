@@ -616,6 +616,24 @@ class MachineProfileTests(unittest.TestCase):
                 self.assertFalse(self.calls("nav-pilot"))
                 self.assertFalse(self.calls("gcloud"))
 
+    def test_audit_reports_copilot_homes_only_where_copilot_is_installed(self):
+        self.set_profile("work")
+        (self.home / ".copilot").mkdir()
+        self.assertNotIn("Copilot homes", self.run_script("scripts/audit.sh").stdout)
+        for relative in ("scripts/sync-copilot-clean-home.py", "scripts/lib/copilot_homes.py",
+                         "scripts/lib/command_help.py", "scripts/lib/output.py", "scripts/lib/run_cadence.py",
+                         "agents/mcp/personal.json"):
+            target = self.dotfiles / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / relative, target)
+        self.bin.joinpath("python3").symlink_to(sys.executable)
+        self.write_mock(self.bin / "copilot")
+        section = self.run_script("scripts/audit.sh").stdout.split("─ Copilot homes ", 1)[1].split("\n─", 1)[0]
+        self.assertIn("  ! ~/.local/share/dotfiles/copilot-clean is missing (run dotfiles-update)", section)
+        (self.dotfiles / "scripts/lib/copilot_homes.py").write_text("raise SystemExit('broken')\n")
+        section = self.run_script("scripts/audit.sh").stdout.split("─ Copilot homes ", 1)[1].split("\n─", 1)[0]
+        self.assertIn("  ✗ Copilot home check failed: broken", section)
+
     def test_audit_warns_when_work_nav_is_missing(self):
         self.set_profile("work")
         result = self.run_script("scripts/audit.sh")

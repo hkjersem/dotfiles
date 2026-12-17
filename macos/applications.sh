@@ -32,10 +32,11 @@ fi
 bash ~/.dotfiles/scripts/ensure-pm-config.sh || exit 1
 npm i -g diff-so-fancy@latest
 
-# Agent instructions and skills
-bash ~/.dotfiles/scripts/sync-agent-instructions.sh || exit 1
+# Agent skills, Copilot's clean home and instructions, in that order
 bash ~/.dotfiles/scripts/sync-agent-skills.sh || exit 1
 bash ~/.dotfiles/scripts/audit-skills.sh --fix-symlinks --quiet || exit 1
+python3 ~/.dotfiles/scripts/sync-copilot-clean-home.py || exit 1
+bash ~/.dotfiles/scripts/sync-agent-instructions.sh || exit 1
 
 # ZSH
 bash ~/.dotfiles/scripts/install-zsh-plugins.sh || exit 1
