@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Preview global developer caches and explicitly select cleaners to run."""
+"""Preview global developer caches and explicitly select cleaners to run.
+
+Never touches agent, Docker or temporary storage; clean-agents and clean-docker own those.
+"""
 
 from pathlib import Path
 import sys

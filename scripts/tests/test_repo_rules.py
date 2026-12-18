@@ -4,6 +4,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -69,14 +70,30 @@ def code_part(line):
     return "" if stripped.startswith("#") else line
 
 
+
+def registered_command_scripts():
+    """Scripts that a command in bash/aliases runs, when command_help.py describes that command."""
+    sys.path.insert(0, str(REPO / "scripts/lib"))
+    import command_help
+    names = {command.name for command in command_help.COMMANDS}
+    scripts = set()
+    for match in re.finditer(r"^(?:function\s+)?([\w-]+)\s*\(\)\s*\{(.*)$",
+                             (REPO / "bash/aliases").read_text(), re.M):
+        if match.group(1) in names:
+            scripts.update(re.findall(r"\.dotfiles/((?:scripts|macos)/[\w./-]+)", match.group(2)))
+    return scripts
+
 class RepoRulesTests(unittest.TestCase):
     def assert_no_violations(self, violations, rule):
         self.assertEqual(violations, [], f"{rule}:\n" + "\n".join(violations))
 
-    def test_every_script_is_listed_in_agents_md(self):
-        agents = (REPO / "AGENTS.md").read_text()
-        missing = [str(p) for p in repo_files(*DOCUMENTED_SCRIPTS) if f"`{p}`" not in agents]
-        self.assert_no_violations(missing, "Add these scripts to the AGENTS.md structure table")
+    def test_every_script_is_listed_in_structure_doc(self):
+        structure = (REPO / "docs/structure.md").read_text()
+        commands = registered_command_scripts()
+        missing = [str(p) for p in repo_files(*DOCUMENTED_SCRIPTS)
+                   if f"`{p}`" not in structure and str(p) not in commands]
+        self.assert_no_violations(
+            missing, "Add these scripts to docs/structure.md, or register their command in command_help.py")
 
     def test_shell_config_references_existing_repo_files(self):
         broken = []

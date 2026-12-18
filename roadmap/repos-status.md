@@ -85,7 +85,7 @@ First, move `copy-clean` to Python: a shared library (for example
 `scripts/lib/clean-targets.sh` targets, and ZIP creation (`ditto -c -k
 --keepParent`). `copy-clean` keeps its interface, and
 `scripts/tests/test_clean_tools.py` passes unchanged as the safety net. Update
-the `AGENTS.md` structure table and help registry accordingly. Retire then
+the structure table in `docs/structure.md` and the help registry accordingly. Retire then
 uses the same library, so the two cannot drift apart.
 
 `repos-retire <repo> [destination]` (name open):

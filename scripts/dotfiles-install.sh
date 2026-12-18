@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# dotfiles-install: check the machine profile, reapply links, then bootstrap tools
+# without applying macOS preferences.
 
 for arg in "$@"; do
     case "$arg" in
