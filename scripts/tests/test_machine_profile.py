@@ -91,7 +91,8 @@ class MachineProfileTests(unittest.TestCase):
                      "uname", "cmp"):
             self.bin.joinpath(tool).symlink_to(shutil.which(tool))
         self.mock = "#!" + sys.executable + "\n" + MOCK_TOOL
-        for tool in ("brew", "npm", "fnm", "pnpm", "bash", "zsh", "softwareupdate", "xcode-select"):
+        for tool in ("brew", "npm", "fnm", "pnpm", "bash", "zsh", "python3", "softwareupdate",
+                     "xcode-select"):
             self.write_mock(self.bin / tool)
         # The updater's cleanup must not delete even isolated fixture data.
         (self.bin / "rm").unlink()
@@ -427,12 +428,21 @@ class MachineProfileTests(unittest.TestCase):
                         if tool != "copilot":
                             self.assertEqual(result.stdout, "")
 
-    def test_cli_update_failure_stops_before_success_message(self):
+    def assert_failed_step_reported(self, result, label):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Done. Enjoy", result.stdout)
+        self.assertIn("Not counted as a completed update", result.stdout)
+        self.assertIn(label, result.stdout.split("Not counted as a completed update", 1)[1])
+        self.assertIn(["bash", [str(self.dotfiles / "scripts/audit.sh")], "personal"],
+                      self.calls())
+
+    def test_cli_update_failure_is_reported_after_later_updates(self):
         self.set_profile("personal")
         tools = ("claude", "copilot", "codex")
+        labels = ("Claude Code", "Copilot CLI", "Codex")
         for tool in tools:
             self.write_mock(self.bin / tool)
-        for index, tool in enumerate(tools):
+        for tool, label in zip(tools, labels):
             with self.subTest(tool=tool):
                 if self.log.exists():
                     self.log.unlink()
@@ -440,11 +450,10 @@ class MachineProfileTests(unittest.TestCase):
                     "macos/update.sh", "--no-defaults",
                     env=dict(self.env, PROFILE_TEST_FAIL=tool + " update"),
                 )
-                self.assertNotEqual(result.returncode, 0)
                 self.assertIn("update failed", result.stderr)
-                self.assertNotIn("Done. Enjoy", result.stdout)
-                for later in tools[index + 1:]:
-                    self.assertFalse(self.calls(later))
+                self.assert_failed_step_reported(result, label)
+                for other in tools:
+                    self.assertEqual([call[1] for call in self.calls(other)], [["update"]])
 
     def test_existing_native_nav_upgrades_and_syncs_on_both_profiles(self):
         self.install_nav()
@@ -480,8 +489,8 @@ class MachineProfileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.calls())
 
-    def test_brew_failure_stops_updater_before_sync(self):
-        self.set_profile("work")
+    def test_brew_failure_is_reported_after_later_updates(self):
+        self.set_profile("personal")
         self.install_nav(brew_managed=True)
         for failure in (
             f"brew bundle install --file={self.dotfiles}/Brewfile --quiet",
@@ -492,29 +501,44 @@ class MachineProfileTests(unittest.TestCase):
                     self.log.unlink()
                 result = self.run_script("macos/update.sh", "--no-defaults",
                                          env=dict(self.env, PROFILE_TEST_FAIL=failure))
-                self.assertNotEqual(result.returncode, 0)
                 self.assertIn("mock failure", result.stderr)
-                self.assertFalse(self.calls("nav-pilot"))
+                self.assert_failed_step_reported(result, " ".join(failure.split()[:2]))
+                self.assertEqual([call[1] for call in self.calls("nav-pilot")],
+                                 [["sync", "--apply"]])
 
-    def test_maintenance_failure_stops_updater_before_success(self):
+    def test_profile_tool_failure_still_updates_later_tools(self):
         self.set_profile("personal")
-        for script in ("ensure-pm-config.sh", "install-zsh-plugins.sh"):
-            with self.subTest(script=script):
-                if self.log.exists():
-                    self.log.unlink()
-                failure = "bash " + str(self.dotfiles / "scripts" / script)
-                result = self.run_script(
-                    "macos/update.sh", "--no-defaults",
-                    env=dict(self.env, PROFILE_TEST_FAIL=failure),
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("mock failure", result.stderr)
-                self.assertNotIn("Done. Enjoy", result.stdout)
-                self.assertEqual(self.calls()[-1][:2], ["bash", [
-                    str(self.dotfiles / "scripts" / script),
-                ]])
+        self.install_nav()
+        self.write_mock(self.bin / "gcloud")
+        result = self.run_script("macos/update.sh", "--no-defaults",
+                                 env=dict(self.env, PROFILE_TEST_FAIL="nav-pilot upgrade"))
+        self.assert_failed_step_reported(result, "profile tools")
+        self.assertEqual([call[1] for call in self.calls("gcloud")],
+                         [["components", "update", "--quiet"]])
 
-    def test_skills_failure_stops_updater_before_success(self):
+    def test_cooldown_failure_stops_updater_before_package_updates(self):
+        self.set_profile("personal")
+        script = str(self.dotfiles / "scripts/ensure-pm-config.sh")
+        result = self.run_script(
+            "macos/update.sh", "--no-defaults",
+            env=dict(self.env, PROFILE_TEST_FAIL="bash " + script),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mock failure", result.stderr)
+        self.assertNotIn("Done. Enjoy", result.stdout)
+        self.assertEqual(self.calls()[-1][:2], ["bash", [script]])
+
+    def test_zsh_plugin_failure_is_reported_after_later_updates(self):
+        self.set_profile("personal")
+        failure = "bash " + str(self.dotfiles / "scripts/install-zsh-plugins.sh")
+        result = self.run_script(
+            "macos/update.sh", "--no-defaults",
+            env=dict(self.env, PROFILE_TEST_FAIL=failure),
+        )
+        self.assertIn("mock failure", result.stderr)
+        self.assert_failed_step_reported(result, "Zsh plugins")
+
+    def test_skills_failure_stops_skills_chain_but_not_updater(self):
         self.set_profile("personal")
         (self.dotfiles / "agents/skills").mkdir(parents=True)
         self.write_mock(self.bin / "npx")
@@ -531,11 +555,15 @@ class MachineProfileTests(unittest.TestCase):
                     "macos/update.sh", "--no-defaults",
                     env=dict(self.env, PROFILE_TEST_FAIL=failure),
                 )
-                self.assertNotEqual(result.returncode, 0)
                 self.assertIn("mock failure", result.stderr)
-                self.assertNotIn("Done. Enjoy", result.stdout)
-                last = self.calls()[-1]
+                self.assert_failed_step_reported(result, "skills")
+                skills_calls = [call for call in self.calls()
+                                if "skills" in " ".join(call[1])
+                                and "sync-copilot" not in " ".join(call[1])]
+                last = skills_calls[-1]
                 self.assertEqual(last[0] + " " + " ".join(last[1]), failure)
+                self.assertIn(["bash", [str(self.dotfiles / "scripts/sync-agent-instructions.sh"),
+                                        "--quiet"], "personal"], self.calls())
 
     def test_upgrade_and_sync_failures_are_reported(self):
         self.set_profile("personal")
@@ -626,6 +654,7 @@ class MachineProfileTests(unittest.TestCase):
             target = self.dotfiles / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / relative, target)
+        self.bin.joinpath("python3").unlink()
         self.bin.joinpath("python3").symlink_to(sys.executable)
         self.write_mock(self.bin / "copilot")
         section = self.run_script("scripts/audit.sh").stdout.split("─ Copilot homes ", 1)[1].split("\n─", 1)[0]

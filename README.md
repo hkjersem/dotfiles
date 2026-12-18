@@ -85,6 +85,11 @@ Use `dotfiles-update --skip-os-updates` to skip macOS updates and their restart
 prompt while still updating App Store apps, Command Line Tools, and other tools.
 Such a run is not recorded as a completed update.
 
+When a step fails, `dotfiles-update` continues with the steps that do not
+depend on it, runs the audit, then lists the failed steps and exits with an
+error. It stops at once only if the package-manager cooldowns cannot be set,
+since later npm and skills updates rely on them.
+
 `dotfiles-update` updates installed software, not this Git checkout. To get new
 dotfiles and reapply their symlinks:
 

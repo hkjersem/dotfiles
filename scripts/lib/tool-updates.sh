@@ -69,8 +69,9 @@ update_installed_tool() {
 }
 
 update_profile_tools() {
-    local tool
+    local tool status=0
     for tool in nav-pilot gcloud; do
-        update_installed_tool "$tool" "${1:-}" || return 1
+        update_installed_tool "$tool" "${1:-}" || status=1
     done
+    return "$status"
 }

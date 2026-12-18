@@ -39,7 +39,8 @@ source "$HOME/.dotfiles/scripts/lib/output.sh" || exit 1
 header() { out_section "$1"; }
 subheader() { out_subsection "$1"; }
 
-# Steps that do not stop the update still keep it from counting as a completed run.
+# A failed step is reported at the end and keeps the update from counting as
+# completed; later independent steps still run.
 FAILED_STEPS=()
 step_failed() { FAILED_STEPS+=("$1"); }
 
@@ -70,20 +71,21 @@ bash ~/.dotfiles/scripts/install-node.sh lts || step_failed "Node LTS"
 if command -v fnm &>/dev/null; then
     fnm use --install-if-missing lts-latest >/dev/null || step_failed "fnm use"
 fi
+# Later npm, corepack and skills updates rely on these cooldowns, so stop here.
 bash ~/.dotfiles/scripts/ensure-pm-config.sh || exit 1
 npm cache verify -g > /dev/null || step_failed "npm cache verify"
 # Other Node majors, then npm and global packages in every installation
-bash ~/.dotfiles/scripts/update-node-versions.sh || exit 1
-bash ~/.dotfiles/scripts/corepack-defaults.sh || exit 1
+bash ~/.dotfiles/scripts/update-node-versions.sh || step_failed "Node versions"
+bash ~/.dotfiles/scripts/corepack-defaults.sh || step_failed "corepack defaults"
 
 header "Homebrew"
 # Update Homebrew (Cask) & packages
 brew analytics off
 brew update --quiet || step_failed "brew update"
 # After brew update, so Homebrew knows the latest Command Line Tools release.
-update_command_line_tools || exit 1
-HOMEBREW_NO_ASK=1 brew bundle install --file="$HOME/.dotfiles/Brewfile" --quiet || exit 1
-brew upgrade --yes || exit 1
+update_command_line_tools || step_failed "Command Line Tools"
+HOMEBREW_NO_ASK=1 brew bundle install --file="$HOME/.dotfiles/Brewfile" --quiet || step_failed "brew bundle"
+brew upgrade --yes || step_failed "brew upgrade"
 brew cleanup || step_failed "brew cleanup"
 # Homebrew may remove cached executables, including Bash itself.
 hash -r
@@ -92,7 +94,7 @@ header "Zsh"
 # Update Zsh plugins
 ZSH=~/.oh-my-zsh DISABLE_UPDATE_PROMPT=true zsh ~/.oh-my-zsh/tools/upgrade.sh -v minimal -c 3 \
     || step_failed "oh-my-zsh"
-bash ~/.dotfiles/scripts/install-zsh-plugins.sh || exit 1
+bash ~/.dotfiles/scripts/install-zsh-plugins.sh || step_failed "Zsh plugins"
 
 # Run settings script (skip with --no-defaults)
 if [[ "$SKIP_DEFAULTS" == false ]]; then
@@ -101,9 +103,9 @@ if [[ "$SKIP_DEFAULTS" == false ]]; then
 fi
 
 header "Tools & integrations"
-update_installed_tool claude subheader || exit 1
-update_installed_tool copilot subheader || exit 1
-update_installed_tool codex subheader || exit 1
+update_installed_tool claude subheader || step_failed "Claude Code"
+update_installed_tool copilot subheader || step_failed "Copilot CLI"
+update_installed_tool codex subheader || step_failed "Codex"
 
 subheader "Folder contexts"
 python3 ~/.dotfiles/scripts/work-context.py --apply --quiet || step_failed "folder contexts"
@@ -111,10 +113,12 @@ python3 ~/.dotfiles/scripts/work-context.py --apply --quiet || step_failed "fold
 if [ -d ~/.dotfiles/agents/skills ];
 then
     subheader "Skills"
-    bash ~/.dotfiles/scripts/sync-agent-skills.sh --quiet || exit 1
-    npx -y skills update -g || exit 1
-    bash ~/.dotfiles/scripts/sync-agent-skills.sh --update || exit 1
-    bash ~/.dotfiles/scripts/audit-skills.sh --fix-symlinks --fix-lockfile --quiet || exit 1
+    # Each skills step builds on the previous one, so stop the chain at the first failure.
+    bash ~/.dotfiles/scripts/sync-agent-skills.sh --quiet \
+        && npx -y skills update -g \
+        && bash ~/.dotfiles/scripts/sync-agent-skills.sh --update \
+        && bash ~/.dotfiles/scripts/audit-skills.sh --fix-symlinks --fix-lockfile --quiet \
+        || step_failed "skills"
 fi
 
 # The clean home registers the skill collections and gets the shared
@@ -123,8 +127,8 @@ subheader "Copilot clean home"
 python3 ~/.dotfiles/scripts/sync-copilot-clean-home.py --quiet || step_failed "Copilot clean home"
 
 subheader "Agent instructions"
-bash ~/.dotfiles/scripts/sync-agent-instructions.sh --quiet || exit 1
-update_profile_tools subheader || exit 1
+bash ~/.dotfiles/scripts/sync-agent-instructions.sh --quiet || step_failed "agent instructions"
+update_profile_tools subheader || step_failed "profile tools"
 
 header "Cleanup"
 # Cleanup
@@ -133,7 +137,9 @@ pnpm store prune || step_failed "pnpm store prune"
 
 # End script
 echo ""
-echo "Done. Enjoy your updated install."
+if [[ ${#FAILED_STEPS[@]} -eq 0 ]]; then
+    echo "Done. Enjoy your updated install."
+fi
 if [[ ${#FAILED_STEPS[@]} -gt 0 ]]; then
     list="${FAILED_STEPS[0]}"
     for step in "${FAILED_STEPS[@]:1}"; do list+=", $step"; done
@@ -145,3 +151,6 @@ fi
 echo ""
 out_title "Audit"
 bash ~/.dotfiles/scripts/audit.sh
+audit_status=$?
+[[ ${#FAILED_STEPS[@]} -eq 0 ]] || exit 1
+exit "$audit_status"
