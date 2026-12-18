@@ -149,7 +149,7 @@ else
 fi
 
 AUDIT_TMP=$(mktemp -d) || exit 1
-trap 'rm -f "$AUDIT_TMP/tracked" "$AUDIT_TMP/stderr" "$AUDIT_TMP/sizes" "$AUDIT_TMP/status" "$AUDIT_TMP/upstream-ids" "$AUDIT_TMP/doc-files.z" "$AUDIT_TMP/doc-files" "$AUDIT_TMP/doc-paths" "$AUDIT_TMP/doc-links" "$AUDIT_TMP/roadmaps" "$AUDIT_TMP/ci-runs"; rm -rf "$AUDIT_TMP/merge-objects"; rmdir "$AUDIT_TMP"' EXIT
+trap 'rm -f "$AUDIT_TMP/tracked" "$AUDIT_TMP/stderr" "$AUDIT_TMP/sizes" "$AUDIT_TMP/status" "$AUDIT_TMP/upstream-ids" "$AUDIT_TMP/doc-files.z" "$AUDIT_TMP/doc-files" "$AUDIT_TMP/doc-paths" "$AUDIT_TMP/doc-links" "$AUDIT_TMP/roadmaps" "$AUDIT_TMP/ci-runs" "$AUDIT_TMP/codex-chain"; rm -rf "$AUDIT_TMP/merge-objects"; rmdir "$AUDIT_TMP"' EXIT
 
 command_error() {
   local line
@@ -1019,6 +1019,118 @@ else
     check_failed "Could not read ${DOC_UNREADABLE} documentation file(s); documentation checks are incomplete"
   elif [[ $DOC_FINDINGS -eq 0 ]] && ! $DOC_SCAN_FAILED; then
     ok "Conventional file names, placement and Markdown link casing look right"
+  fi
+
+  # Agent instructions. Claude Code advises under 200 lines per instruction file
+  # and reads AGENTS.md only where no CLAUDE.md exists; Codex stops adding
+  # AGENTS.md files from the root down once they reach 32 KiB. The agent-ecosystem
+  # review routine keeps these limits current.
+  INSTRUCTION_MAX_LINES=200
+  CODEX_MAX_BYTES=32768
+  AGENT_FINDINGS=0
+  AGENT_FILES=0
+  AGENT_UNREADABLE=0
+  HAS_README=false
+  HAS_AGENTS=false
+  AGENT_SIGN=""
+  : > "$AUDIT_TMP/codex-chain"
+  while IFS=$'\t' read -r kind file; do
+    case "$kind" in
+      readme) [[ -f "./$file" ]] && HAS_README=true; continue ;;
+      sign) [[ -z "$AGENT_SIGN" ]] && AGENT_SIGN="$file"; continue ;;
+    esac
+    # Links are never opened: their target may lie outside the repository.
+    [[ -L "./$file" || -f "./$file" ]] || continue
+    if [[ ! -L "./$file" ]] && ! { : < "./$file"; } 2>/dev/null; then
+      AGENT_UNREADABLE=$((AGENT_UNREADABLE + 1))
+      continue
+    fi
+    AGENT_FILES=$((AGENT_FILES + 1))
+    [[ "$file" == AGENTS.md || "$file" == AGENTS.override.md ]] && HAS_AGENTS=true
+    [[ "$kind" == claude || "$kind" == copilot ]] && [[ -z "$AGENT_SIGN" ]] && AGENT_SIGN="$file"
+    dir=""; [[ "$file" == */* ]] && dir="${file%/*}"
+    if [[ ! -L "./$file" ]] && [[ "$kind" == agents || "$kind" == override ]]; then
+      printf '%s\t%s\t%s\n' "${dir:-.}" "$kind" "$(wc -c < "./$file" | tr -d ' ')" >> "$AUDIT_TMP/codex-chain"
+    fi
+    if [[ "$kind" == claude ]]; then
+      # Claude resolves imports from the importing file's folder.
+      claude_dir="$dir" import='@AGENTS.md' import_pattern='@(\./)?AGENTS\.md'
+      case "$claude_dir" in
+        .claude|*/.claude)
+          claude_dir="${claude_dir%.claude}"; claude_dir="${claude_dir%/}"
+          import='@../AGENTS.md' import_pattern='@\.\./AGENTS\.md' ;;
+      esac
+      agents_file="${claude_dir:+$claude_dir/}AGENTS.md"
+      if [[ -f "./$agents_file" ]] && ! [[ "./$file" -ef "./$agents_file" ]] &&
+        { [[ -L "./$file" ]] || ! grep -Eq "(^|[[:space:]])${import_pattern}([[:space:]]|\$)" "./$file"; }; then
+        warn "$(printf '%q' "$file"): Claude Code reads it instead of $agents_file; add $import to it so Claude also gets the shared instructions"
+        AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
+      fi
+    fi
+    if [[ ! -L "./$file" ]]; then
+      lines=$(wc -l < "./$file" | tr -d ' ')
+      if [[ $lines -gt $INSTRUCTION_MAX_LINES ]]; then
+        warn "$(printf '%q' "$file"): ${lines} lines; keep instruction files under ${INSTRUCTION_MAX_LINES} (Claude Code's advice), since agents load them whole and follow long ones less reliably"
+        AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
+      fi
+    fi
+  done < <(awk '
+    {
+      n = split($0, part, "/"); base = part[n]
+      if (n == 1 && tolower(base) ~ /^readme($|\.)/) print "readme\t" $0
+      else if (base == "AGENTS.md") print "agents\t" $0
+      else if (base == "AGENTS.override.md") print "override\t" $0
+      else if (base == "CLAUDE.md") print "claude\t" $0
+      else if ($0 == ".github/copilot-instructions.md") print "copilot\t" $0
+      else if ($0 ~ /^\.github\/instructions\/.*\.instructions\.md$/ || $0 ~ /^\.(claude|codex|cursor)\// ||
+               (n == 1 && base == "GEMINI.md")) print "sign\t" $0
+    }
+  ' "$AUDIT_TMP/doc-files")
+
+  # Codex reads one file per folder, AGENTS.override.md before AGENTS.md, from the root down.
+  while IFS=$'\t' read -r dir total; do
+    where="from the root down to $dir"; [[ "$dir" == . ]] && where="at the root"
+    warn "Codex reads at most 32 KiB of AGENTS.md files; those $where total $((total / 1024)) KiB, so it drops the rest"
+    AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
+  done < <(awk -F'\t' -v max="$CODEX_MAX_BYTES" '
+    $2 == "override" || !($1 in bytes) { bytes[$1] = $3 }
+    END {
+      for (d in bytes) {
+        total = 0; a = d
+        while (1) {
+          if (a in bytes) total += bytes[a]
+          if (a == ".") break
+          if (!sub(/\/[^\/]*$/, "", a)) a = "."
+        }
+        if (total > max) over[d] = total
+      }
+      for (d in over) {
+        a = d; shallowest = 1
+        while (a != ".") {
+          if (!sub(/\/[^\/]*$/, "", a)) a = "."
+          if (a in over) { shallowest = 0; break }
+        }
+        if (shallowest) print d "\t" over[d]
+      }
+    }
+  ' "$AUDIT_TMP/codex-chain" | sort)
+
+  if ! $HAS_README; then
+    warn "No README at the repository root; Git hosts show it as the front page, and people and agents read it first"
+  fi
+  if ! $HAS_AGENTS; then
+    if [[ -n "$AGENT_SIGN" ]]; then
+      warn "No AGENTS.md at the root, though $(printf '%q' "$AGENT_SIGN") shows agents work here; Codex reads only AGENTS.md, and Claude Code and Copilot read it too"
+      AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
+    else
+      info "No agent instructions (AGENTS.md); add one if coding agents work in this repository"
+    fi
+  fi
+  if [[ $AGENT_FILES -gt 0 && $AGENT_FINDINGS -eq 0 && $AGENT_UNREADABLE -eq 0 ]]; then
+    ok "Agent instruction files fit the agents' size limits"
+  fi
+  if [[ $AGENT_UNREADABLE -gt 0 ]]; then
+    check_failed "Could not read ${AGENT_UNREADABLE} agent instruction file(s); instruction checks are incomplete"
   fi
 fi
 

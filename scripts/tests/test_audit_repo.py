@@ -687,6 +687,102 @@ class AuditRepoTests(unittest.TestCase):
         self.assertNotIn("security.md", out)
         self.assertEqual(out.count("differs in case"), 2)
 
+    def test_missing_readme_and_agent_instructions(self):
+        self.state.update(commits=[], authors="")
+        self.write("src/README.md", "# Nested\n")
+        out = self.run_audit("--skip-security").stdout
+        self.assertIn("No README at the repository root", out)
+        self.assertIn("No agent instructions (AGENTS.md); add one", out)
+        self.assertNotIn("fit the agents' size limits", out)
+
+        self.write("README.rst", "Project\n")
+        self.write(".github/copilot-instructions.md", "# Copilot\n")
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("No README", out)
+        self.assertIn("No AGENTS.md at the root, though .github/copilot-instructions.md shows agents work here", out)
+
+        self.write("AGENTS.md", "# Rules\n")
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("No AGENTS.md", out)
+        self.assertNotIn("No agent instructions", out)
+        self.assertIn("Agent instruction files fit the agents' size limits", out)
+
+        (self.project / "README.rst").unlink()
+        out = self.run_audit("--skip-security", stage=False).stdout
+        self.assertIn("No README at the repository root", out)
+
+    def test_claude_md_must_import_agents_md_beside_it(self):
+        self.state.update(commits=[], authors="")
+        self.write("README.md", "# Project\n")
+        self.write("AGENTS.md", "# Rules\n")
+        self.write("CLAUDE.md", "# Claude only\n")
+        self.write("pkg/AGENTS.md", "# Package\n")
+        self.write("pkg/.claude/CLAUDE.md", "Read @../AGENTS.md first.\n")
+        self.write("app/AGENTS.md", "# App\n")
+        self.write("app/.claude/CLAUDE.md", "@AGENTS.md\n")
+        self.write("lib/AGENTS.md", "# Lib\n")
+        self.write("lib/.claude/CLAUDE.md", "# No import\n")
+        out = self.run_audit("--skip-security").stdout
+        self.assertIn("CLAUDE.md: Claude Code reads it instead of AGENTS.md; add @AGENTS.md", out)
+        self.assertIn("lib/.claude/CLAUDE.md: Claude Code reads it instead of lib/AGENTS.md; add @../AGENTS.md", out)
+        self.assertIn("app/.claude/CLAUDE.md: Claude Code reads it instead of app/AGENTS.md; add @../AGENTS.md", out)
+        self.assertNotIn("pkg/.claude/CLAUDE.md", out)
+        self.assertEqual(out.count("reads it instead of"), 3)
+        self.assertNotIn("fit the agents' size limits", out)
+
+        self.write("CLAUDE.md", "@AGENTS.md\n")
+        self.write("app/.claude/CLAUDE.md", "@../AGENTS.md\n")
+        (self.project / "lib/.claude/CLAUDE.md").unlink()
+        (self.project / "lib/.claude/CLAUDE.md").symlink_to("../AGENTS.md")
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("reads it instead of", out)
+        self.assertIn("Agent instruction files fit the agents' size limits", out)
+
+    def test_instruction_files_over_the_line_limit(self):
+        self.state.update(commits=[], authors="")
+        self.write("README.md", "# Project\n")
+        self.write("AGENTS.md", "rule\n" * 200)
+        self.write("CLAUDE.md", "@AGENTS.md\n" + "rule\n" * 200)
+        self.write(".github/copilot-instructions.md", "rule\n" * 250)
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("AGENTS.md: 200 lines", out)
+        self.assertIn("CLAUDE.md: 201 lines; keep instruction files under 200", out)
+        self.assertIn(".github/copilot-instructions.md: 250 lines", out)
+        self.assertEqual(out.count("; keep instruction files under 200"), 2)
+
+    def test_codex_chain_over_32_kib_is_reported_once_at_its_shallowest_folder(self):
+        self.state.update(commits=[], authors="")
+        self.write("README.md", "# Project\n")
+        line = "x" * 99 + "\n"
+        self.write("AGENTS.md", line * 100)                  # 10,000 bytes
+        self.write("a/AGENTS.md", line * 250)                # 25,000 bytes: chain to a/ is 35,000
+        self.write("a/b/AGENTS.md", line * 10)               # deeper, also over, not repeated
+        self.write("c/AGENTS.md", line * 250)                # would be over; the override replaces it
+        self.write("c/AGENTS.override.md", line * 10)
+        self.write("d/AGENTS.md", line * 227)                # 22,700: chain to d/ is 32,700, under
+        out = self.run_audit("--skip-security").stdout
+        self.assertIn("from the root down to a total 34 KiB", out)
+        self.assertEqual(out.count("Codex reads at most 32 KiB"), 1, out)
+
+        (self.project / "a/AGENTS.md").write_text(line * 100)
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("Codex reads at most", out)
+
+        (self.project / "AGENTS.md").write_text(line * 340)  # 34,000 bytes on its own
+        out = self.run_audit("--skip-security").stdout
+        self.assertIn("Codex reads at most 32 KiB of AGENTS.md files; those at the root total 33 KiB", out)
+
+    def test_instruction_links_are_not_read(self):
+        self.state.update(commits=[], authors="")
+        self.write("README.md", "# Project\n")
+        outside = self.root / "outside.md"
+        outside.write_text("secret\n" * 40000)
+        (self.project / "AGENTS.md").symlink_to(outside)
+        out = self.run_audit("--skip-security").stdout
+        self.assertNotIn("Codex reads at most", out)
+        self.assertNotIn("lines; keep instruction files", out)
+        self.assertIn("Agent instruction files fit the agents' size limits", out)
+
     def test_audit_failures_and_unknown_shapes_never_report_clean(self):
         self.package()
         cases = [

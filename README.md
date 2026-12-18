@@ -522,7 +522,8 @@ audit-repo --no-package-manager    # local checks without package-manager or Nod
 audit-repo --offline               # the same, and no CI results, so no network calls
 ```
 
-It also checks documentation file names and link case, validates skill-managed
+It also checks documentation file names and link case, a missing README or
+`AGENTS.md`, and instruction files too long for agents to load, validates skill-managed
 roadmaps (candidate roadmap files require Python 3), and, with a root
 `package.json`, checks package metadata, cooldowns, JS/TS tooling, vulnerabilities
 and outdated packages (requires jq). Other roadmap formats are left alone.

@@ -54,8 +54,10 @@ expect today, and lists changes worth adopting. It covers:
      on-demand loading, size limits): the Length section of
      `agents/skills/agents-md-repair/SKILL.md` and the nested-files and
      agent-instructions sections of `agents/skills/doc-sync/SKILL.md`.
-     Update the stated limits when they change, and check that this repo's
-     root `AGENTS.md` fits them.
+     Update the stated limits when they change, including the
+     instruction-file checks in `scripts/audit-repo.sh` (200 lines, the
+     32 KiB Codex chain, which files Claude Code reads instead of
+     `AGENTS.md`), and check that this repo's root `AGENTS.md` fits them.
    - subagent mechanics: `agents/skills/orchestrate/references/tools.md`
      (spawn tools, built-in agent types, per-dispatch model choice, nesting
      and background behaviour). Update its checked date and recheck its open

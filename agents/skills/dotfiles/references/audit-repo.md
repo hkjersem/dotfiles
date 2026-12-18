@@ -4,7 +4,8 @@ Run as `bash ~/.dotfiles/scripts/audit-repo.sh [--dir PATH] [--since PERIOD] [--
 Details: `~/.dotfiles/docs/audit-repo.md`.
 
 It reports Git activity, ownership, churn, source sizes, test-file
-conventions, build configuration, documentation naming, skill-managed roadmap
+conventions, build configuration, documentation naming, a missing README or agent instructions, agent
+instruction files too long for the agents to load, skill-managed roadmap
 validity (requires Python 3), and which branches prune branches would delete,
 from the last fetch. With a root `package.json` it also checks package metadata,
 cooldowns, vulnerabilities and outdated packages; those checks need `jq`.

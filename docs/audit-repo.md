@@ -67,6 +67,28 @@ similar), a `DESIGN.md` without design tokens, paths that differ only in case,
 and Markdown links whose case differs from the file. macOS ignores case, so
 these work locally but break on Linux and on Git hosts.
 
+They also check that the repository has what people and agents look for, and
+that agent instructions fit what the agents load:
+
+- A root README (any extension) is missing: a warning.
+- No root `AGENTS.md`: a note, or a warning when `CLAUDE.md`,
+  `.github/copilot-instructions.md`, `.github/instructions/`, `GEMINI.md` or a
+  `.claude/`, `.codex/` or `.cursor/` folder shows that agents work there.
+- A `CLAUDE.md` next to an `AGENTS.md` that neither imports it nor links to it:
+  Claude Code reads `CLAUDE.md` instead and misses the shared instructions.
+  Imports resolve from the importing file, so a `.claude/CLAUDE.md` needs
+  `@../AGENTS.md`.
+- An `AGENTS.md`, `CLAUDE.md` or Copilot instruction file over 200 lines,
+  following Claude Code's advice. Linked instruction files are never opened,
+  since their target may lie outside the repository.
+- `AGENTS.md` files from the root down to a folder over 32 KiB in total
+  (`AGENTS.override.md` replaces its folder's `AGENTS.md`). Codex stops adding
+  files at that size by default. The global file adds to this but lies outside
+  the repository; each chain is reported once, at its shallowest folder.
+
+The [agent ecosystem review](../roadmap/agent-ecosystem-review.md) keeps these
+limits current.
+
 ## Roadmap checks
 
 The audit uses the roadmap skill's read-only `check` validation for managed
