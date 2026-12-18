@@ -479,13 +479,13 @@ class AuditRepoTests(unittest.TestCase):
     def test_unusual_filenames_and_symlinks_are_not_dereferenced(self):
         self.state.update(commits=[], authors="")
         self.write("test odd's\nname.py", "pass\n" * 501)
-        self.write("-option.py", "# TODO local\n")
+        self.write("-option.py", "# TODO local\ntmp=$(mktemp /tmp/odd.XXXXXX)\n")
         outside = self.root / "outside.py"
         outside.write_text("TODO external\n" * 900)
         (self.project / "external.py").symlink_to(outside)
         result = self.run_audit()
         self.assertEqual(result.stderr, "")
-        self.assertIn("2 tracked files | 2 source files | ~502 lines", result.stdout)
+        self.assertIn("2 tracked files | 2 source files | ~503 lines", result.stdout)
         self.assertIn("1 TODO/FIXME/HACK/XXX", result.stdout)
         self.assertNotIn("900 lines", result.stdout)
         self.assertIn("symlink", result.stdout)

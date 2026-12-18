@@ -826,7 +826,8 @@ for ((i = 0; i < ${#CLEAN_FILES[@]}; i++)); do
   if [[ "$file" =~ $SOURCE_PAT ]]; then
     printf '%s\t%q\n' "$lines" "$file" >> "$AUDIT_TMP/sizes"
   fi
-  markers=$(grep -I -oE "TODO|FIXME|HACK|XXX" "./$file" | wc -l)
+  # Whole words only, so mktemp templates such as XXXXXX are not counted.
+  markers=$(grep -I -owE "TODO|FIXME|HACK|XXX" "./$file" | wc -l)
   marker_status=$?
   if [[ $marker_status -gt 1 ]]; then
     check_failed "Could not inspect markers in $(printf '%q' "$file")"
