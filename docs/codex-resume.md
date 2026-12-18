@@ -2,6 +2,9 @@
 
 [README](../README.md)
 
+`--recurring` runs all the time on the owner's always-on Mac, and the morning
+hold and the other holds are in daily use. Keep them when simplifying.
+
 ## Schedule
 
 `codex-resume --time 15.03` sends `continue` to a Codex chat on this Mac three
