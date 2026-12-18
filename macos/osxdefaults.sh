@@ -23,9 +23,8 @@ EOF
   esac
 done
 
-# Close any open System Settings/Preferences panes, to prevent them from overriding settings we're about to change
+# Close System Settings, to prevent it from overriding settings we're about to change
 osascript -e 'tell application "System Settings" to quit' 2>/dev/null
-osascript -e 'tell application "System Preferences" to quit' 2>/dev/null
 
 # Ask for the administrator password upfront (if not already authenticated)
 sudo -n true 2>/dev/null || { echo "Some settings require administrator access. Please enter your password:"; sudo -v; }
@@ -140,10 +139,8 @@ defaults write com.apple.dock autohide -bool true
 # Remove the auto-hiding Dock delay
 defaults write com.apple.dock autohide-delay -float 0
 
-# Speed up Mission Control, Launchpad and Dock animations
+# Speed up Mission Control and Dock animations
 defaults write com.apple.dock expose-animation-duration -float 0.1
-defaults write com.apple.dock springboard-show-duration -float 0.1
-defaults write com.apple.dock springboard-hide-duration -float 0.1
 defaults write com.apple.dock autohide-time-modifier -float 0.1
 
 # Don't show recent apps in the Dock
@@ -190,25 +187,6 @@ defaults write com.apple.ActivityMonitor OpenMainWindow -bool true
 # Sort Activity Monitor results by CPU usage
 defaults write com.apple.ActivityMonitor SortColumn -string "CPUUsage"
 defaults write com.apple.ActivityMonitor SortDirection -int 0
-
-###############################################################################
-# Mac App Store                                                               #
-###############################################################################
-
-# Enable the automatic update check
-defaults write com.apple.SoftwareUpdate AutomaticCheckEnabled -bool true
-
-# Check for software updates daily, not just once per week
-defaults write com.apple.SoftwareUpdate ScheduleFrequency -int 1
-
-# Download newly available updates in background
-defaults write com.apple.SoftwareUpdate AutomaticDownload -int 1
-
-# Install System data files & security updates
-defaults write com.apple.SoftwareUpdate CriticalUpdateInstall -int 1
-
-# Turn on app auto-update
-defaults write com.apple.commerce AutoUpdate -bool true
 
 ###############################################################################
 # Misc                                                                        #
