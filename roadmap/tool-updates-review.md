@@ -43,7 +43,9 @@ repo's scripts still match them.
      `macos/update.sh`
    - oh-my-zsh, zsh plugins and fzf: `scripts/install-zsh-plugins.sh`,
      `zsh/conf.d/`
-   - dotbot: `install`, `install.conf.yaml`
+   - dotbot: `install`, `install.conf.yaml`. The submodule is pinned; move the
+     pin to a release older than the cooldown with
+     `git -C dotbot checkout <tag>` and commit the submodule change.
    - Copilot, Claude Code and Codex storage integrations: `clean-agents.py`,
      `scripts/lib/agent_sessions.py`, `agent-awake.py` and `docs/cleanup.md`.
      Check package roots, launcher/version selection, activity signals,
