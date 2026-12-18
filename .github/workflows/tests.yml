@@ -16,7 +16,7 @@ jobs:
       run:
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           submodules: recursive
