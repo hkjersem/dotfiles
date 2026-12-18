@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -68,6 +69,36 @@ class FzfConfigTests(unittest.TestCase):
                     )
                     self.assertEqual(rendered.returncode, 0, rendered.stderr)
                     self.assertEqual(rendered.stdout, f"{label} | 12/340")
+
+
+@unittest.skipUnless(shutil.which("zsh"), "zsh is required")
+class ZloginTests(unittest.TestCase):
+    def test_gui_path_uses_fnm_default_instead_of_shell_folder(self):
+        with tempfile.TemporaryDirectory(prefix="zlogin-test-") as directory:
+            log = Path(directory) / "launchctl.log"
+            subprocess.run(
+                ["zsh", "-f", "-c", """
+                    launchctl() { print -r -- "$*" >> "$LAUNCHCTL_LOG"; }
+                    zcompile() { :; }
+                    path=(/opt/tool/bin /state/fnm_multishells/7_8/bin
+                          /state/fnm_multishells/7_8/bin-extra /opt/homebrew/bin)
+                    source "$1"
+                """, "test", str(REPO / "zsh/zlogin")],
+                env={"HOME": directory, "LAUNCHCTL_LOG": str(log),
+                     "FNM_MULTISHELL_PATH": "/state/fnm_multishells/7_8",
+                     "FNM_DIR": "/share/fnm", "MANPATH": "/man"},
+                text=True, capture_output=True, timeout=10, check=True,
+            )
+            # zlogin exports in a disowned background job; MANPATH is written last.
+            deadline = time.monotonic() + 10
+            while "MANPATH" not in (log.read_text() if log.exists() else ""):
+                self.assertLess(time.monotonic(), deadline, "launchctl was not called")
+                time.sleep(0.05)
+            self.assertEqual(log.read_text().splitlines(), [
+                "setenv PATH /opt/tool/bin:/share/fnm/aliases/default/bin:"
+                "/state/fnm_multishells/7_8/bin-extra:/opt/homebrew/bin",
+                "setenv MANPATH /man",
+            ])
 
 
 class MaintenanceSetupTests(unittest.TestCase):

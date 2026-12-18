@@ -11,9 +11,14 @@
     # Set environment variables for launchd processes.
     if [[ "$OSTYPE" == darwin* ]]; then
         if [[ -z "$TMUX" ]]; then
-            for env_var in PATH MANPATH; do
-                launchctl setenv "$env_var" "${(P)env_var}"
-            done
+            # fnm's per-shell link belongs to this shell, so GUI apps get the
+            # stable default Node version instead.
+            launchd_path=("${path[@]}")
+            if [[ -n "$FNM_MULTISHELL_PATH" && -n "$FNM_DIR" ]]; then
+                launchd_path=("${launchd_path[@]/#%$FNM_MULTISHELL_PATH\/bin/$FNM_DIR/aliases/default/bin}")
+            fi
+            launchctl setenv PATH "${(j.:.)launchd_path}"
+            launchctl setenv MANPATH "$MANPATH"
         fi
     fi
 } &!
