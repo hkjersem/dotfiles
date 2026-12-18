@@ -563,15 +563,17 @@ def external_display():
 
 
 def codex_in_use():
-    """Why you may be using the Codex app, or None when you are not: a screen can show it (the lid is open or an
-    external display is connected), it is frontmost, the screen is unlocked, and you used the Mac within
-    OPEN_CHAT_IDLE_SECONDS. When this cannot be read, it counts as in use."""
+    """Why you may be using the Codex app, or None when you are not: a screen can show it (the Mac has no lid,
+    the lid is open or an external display is connected), it is frontmost, the screen is unlocked, and you used
+    the Mac within OPEN_CHAT_IDLE_SECONDS. When this cannot be read, it counts as in use."""
     try:
         users = plistlib.loads(probe("/usr/sbin/ioreg", "-n", "Root", "-d1", "-a")).get("IOConsoleUsers", [])
         if any(user.get("CGSSessionScreenIsLocked") for user in users):
             return None
         # With the lid closed, CoreGraphics still reports the built-in display as active, so the lid is read.
-        lid = plistlib.loads(probe("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d1", "-a"))
+        # A Mac without a lid, such as a Mac mini, has no such key, and ioreg then prints nothing.
+        lid_output = probe("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d1", "-a")
+        lid = plistlib.loads(lid_output) if lid_output.strip() else []
         if any(entry.get("AppleClamshellState") for entry in lid) and not external_display():
             return None
         hid = plistlib.loads(probe("/usr/sbin/ioreg", "-r", "-c", "IOHIDSystem", "-d1", "-a"))

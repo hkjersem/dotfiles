@@ -2165,11 +2165,13 @@ class CodexResumeTests(unittest.TestCase):
 
     def test_codex_counts_as_in_use_only_when_frontmost_unlocked_and_recently_used(self):
         def probes(locked=False, idle=10, front="com.openai.codex", asn=b"ASN:0x0-0x2c02c:\n", lid_closed=False,
+                   has_lid=True,
                    info='[ NULL ]  ASN:0x0-0x41041: (in front) \n    bundleID="{}"\n    bundle path=[ NULL ] \n'):
             users = [{"kCGSSessionOnConsoleKey": True, **({"CGSSessionScreenIsLocked": True} if locked else {})}]
             outputs = {
                 "Root": plistlib.dumps({"IOConsoleUsers": users}),
-                "AppleClamshellState": plistlib.dumps([{"AppleClamshellState": lid_closed}]),
+                # ioreg prints nothing when no object has the key, as on a Mac mini.
+                "AppleClamshellState": plistlib.dumps([{"AppleClamshellState": lid_closed}]) if has_lid else b"",
                 "IOHIDSystem": plistlib.dumps([{"HIDIdleTime": int(idle * 1e9)}]),
                 "front": asn,
                 "info": info.format(front).encode(),
@@ -2182,6 +2184,9 @@ class CodexResumeTests(unittest.TestCase):
             ("lid closed without an external display", probes(lid_closed=True), False, None),
             ("lid closed with an external display", probes(lid_closed=True), True,
              "Codex is frontmost, and the Mac had input 10 seconds ago"),
+            ("no lid, frontmost and used", probes(has_lid=False), False,
+             "Codex is frontmost, and the Mac had input 10 seconds ago"),
+            ("no lid, idle five minutes", probes(has_lid=False, idle=300), False, None),
             ("idle five minutes", probes(idle=300), False, None),
             ("another app frontmost", probes(front="com.microsoft.VSCode"), False, None),
             ("no frontmost app read", probes(asn=b""), False,
