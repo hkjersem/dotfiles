@@ -8,6 +8,15 @@ DOTBOT_DIR="dotbot"
 DOTBOT_BIN="bin/dotbot"
 BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Every script runs from ~/.dotfiles, so linking the other files to a second
+# checkout would mix the two.
+if [[ -e "$HOME/.dotfiles" || -L "$HOME/.dotfiles" ]] &&
+  [[ "$(cd "$HOME/.dotfiles" 2>/dev/null && pwd -P)" != "$(cd "$BASEDIR" && pwd -P)" ]]; then
+  echo "Error: ~/.dotfiles is another checkout or a broken link, not ${BASEDIR}." >&2
+  echo "Move or remove it, then run this again." >&2
+  exit 1
+fi
+
 SKIP_AUDIT=false
 DOTBOT_ARGS=()
 for arg in "$@"; do

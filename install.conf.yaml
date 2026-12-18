@@ -6,7 +6,10 @@
 - clean: ['~']
 
 - link:
-    ~/.dotfiles: ''
+    # Lets a clone elsewhere work through ~/.dotfiles, which every script uses.
+    ~/.dotfiles:
+        path: ''
+        if: '[ ! -e "$HOME/.dotfiles" ] || [ -L "$HOME/.dotfiles" ]'
     ~/.aliases: bash/aliases
     ~/.bashrc: bash/bashrc
     ~/.inputrc: bash/inputrc

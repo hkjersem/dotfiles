@@ -101,6 +101,84 @@ class ZloginTests(unittest.TestCase):
             ])
 
 
+class InstallConfigTests(unittest.TestCase):
+    def test_install_stops_when_home_dotfiles_is_another_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, other, home, bin_dir = (root / name for name in ("clone", "other", "home", "bin"))
+            for folder in (base, other, home, bin_dir):
+                folder.mkdir()
+            shutil.copyfile(REPO / "install", base / "install")
+            # A git that fails shows the script got past the guard without running Dotbot.
+            (bin_dir / "git").write_text("#!/bin/sh\nexit 3\n")
+            (bin_dir / "git").chmod(0o755)
+            dotfiles = home / ".dotfiles"
+            cases = {
+                "another checkout": lambda: dotfiles.mkdir(),
+                "link elsewhere": lambda: dotfiles.symlink_to(other),
+                "broken link": lambda: dotfiles.symlink_to(root / "missing"),
+                "link to this clone": lambda: dotfiles.symlink_to(base),
+                "absent": lambda: None,
+            }
+            for name, make in cases.items():
+                with self.subTest(name):
+                    make()
+                    result = subprocess.run(
+                        ["/bin/bash", str(base / "install"), "--no-audit"],
+                        env=dict(os.environ, HOME=str(home), PATH=f"{bin_dir}:/usr/bin:/bin"),
+                        text=True, capture_output=True, timeout=30,
+                    )
+                    blocked = name not in ("link to this clone", "absent")
+                    self.assertEqual(result.returncode, 1 if blocked else 3, result.stderr)
+                    self.assertEqual("is another checkout" in result.stderr, blocked, result.stderr)
+                    self.assertEqual([path.name for path in home.iterdir()],
+                                     [] if name == "absent" else [".dotfiles"])
+                    if dotfiles.is_symlink():
+                        dotfiles.unlink()
+                    elif dotfiles.exists():
+                        dotfiles.rmdir()
+
+    def link_with_dotbot(self, home, base):
+        base.mkdir(parents=True)
+        shutil.copyfile(REPO / "install.conf.yaml", base / "install.conf.yaml")
+        sources = [line.split(":", 1)[1].strip()
+                   for line in (REPO / "install.conf.yaml").read_text().splitlines()
+                   if line.startswith("    ~/")]
+        sources = [source for source in sources if source]
+        for source in sources:
+            target = base / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if (REPO / source).is_dir():
+                target.mkdir()
+            else:
+                target.write_text("")
+        result = subprocess.run(
+            [sys.executable, str(REPO / "dotbot/bin/dotbot"), "-d", str(base),
+             "-c", str(base / "install.conf.yaml"), "--only", "link"],
+            env=dict(os.environ, HOME=str(home)), cwd=base,
+            text=True, capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        links = [*home.iterdir(), *(home / ".ssh").iterdir()]
+        for source in sources:
+            self.assertTrue(any(link.is_symlink() and link.resolve() == base / source
+                                for link in links), source)
+
+    def test_dotbot_links_repo_cloned_at_home_dotfiles(self):
+        with tempfile.TemporaryDirectory(prefix="dotbot-link-test-") as directory:
+            home = Path(directory).resolve()
+            self.link_with_dotbot(home, home / ".dotfiles")
+            self.assertFalse((home / ".dotfiles").is_symlink())
+
+    def test_dotbot_links_home_dotfiles_to_clone_elsewhere(self):
+        with tempfile.TemporaryDirectory(prefix="dotbot-link-test-") as directory:
+            home = Path(directory).resolve()
+            base = home / "Developer/dotfiles"
+            self.link_with_dotbot(home, base)
+            self.assertTrue((home / ".dotfiles").is_symlink())
+            self.assertEqual((home / ".dotfiles").resolve(), base)
+
+
 class MaintenanceSetupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="maintenance-setup-test-")

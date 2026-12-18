@@ -21,6 +21,10 @@ bash macos/install.sh --no-defaults
 exec zsh -l
 ```
 
+To keep the clone elsewhere, run its `./install`; it links `~/.dotfiles` to the
+clone, since the scripts use that path. If `~/.dotfiles` is already another checkout, it
+stops without changing anything.
+
 `./install` applies symlinks; the setup script then asks for a machine
 profile and installs tools. `--no-defaults` leaves macOS preferences unchanged.
 Start a new login shell, as above, before using the commands below. Run the Bash
