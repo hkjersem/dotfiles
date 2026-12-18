@@ -806,14 +806,18 @@ class FilesTests(unittest.TestCase):
                 self.assertIn("clean: generated artifacts excluded",
                               self.run_report(command, "-r", "--clean"))
 
-    def test_clean_targets_are_loaded_from_shared_library(self):
-        with patch.object(FILES.subprocess, "run", wraps=subprocess.run) as run:
-            targets = FILES.clean_targets()
+    def test_clean_targets_match_the_lists_bash_scripts_use(self):
+        bash = subprocess.run(
+            ["/bin/bash", "-c", 'source "$1" || exit; printf "%s\\n" "${CLEAN_DIR_TARGETS[@]}"; '
+             'printf -- "--\\n"; printf "%s\\n" "${CLEAN_FILE_TARGETS[@]}"',
+             "test", str(SCRIPT.parent / "lib" / "clean-targets.sh")],
+            capture_output=True, text=True, check=True).stdout
+        folders, files = bash.split("--\n")
+        targets = FILES.clean_targets()
+        self.assertEqual(targets, {"d": folders.split(), "f": files.split()})
         self.assertIn("node_modules", targets["d"])
         self.assertIn("*.tsbuildinfo", targets["f"])
-        self.assertEqual(run.call_args.args[0][-1], str(SCRIPT.parent / "lib" / "clean-targets.sh"))
-        with patch.object(FILES.subprocess, "run", return_value=subprocess.CompletedProcess(
-                [], 1, b"", b"cannot read shared list")), \
+        with patch("lib.filesystem.CLEAN_TARGETS", Path(self.root) / "missing.txt"), \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
             code = FILES.main(["count", "--clean", str(self.root)])
         self.assertEqual(code, 1)

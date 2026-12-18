@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import time
 
@@ -61,24 +60,20 @@ def human_size(value):
         value /= 1024
 
 
-def clean_targets():
-    library = Path(__file__).resolve().parent / "clean-targets.sh"
-    result = subprocess.run(
-        ["/bin/bash", "-c",
-         'source "$1" || exit\n'
-         'printf "d\\0%s\\0" "${CLEAN_DIR_TARGETS[@]}"\n'
-         'printf "f\\0%s\\0" "${CLEAN_FILE_TARGETS[@]}"',
-         "files-clean-targets", str(library)],
-        capture_output=True,
-    )
-    if result.returncode:
-        raise OSError(f"could not load shared clean targets: {os.fsdecode(result.stderr).strip()}")
-    records = os.fsdecode(result.stdout).split("\0")[:-1]
-    return {
-        kind: [pattern for tag, pattern in zip(records[::2], records[1::2]) if tag == kind]
-        for kind in ("d", "f")
-    }
+CLEAN_TARGETS = Path(__file__).resolve().parent / "clean-targets.txt"
 
+
+def clean_targets():
+    """The shared clean-target list: {"d": folder names, "f": file names and globs}."""
+    targets = {"d": [], "f": []}
+    try:
+        lines = CLEAN_TARGETS.read_text().splitlines()
+    except OSError as error:
+        raise OSError(f"could not load shared clean targets: {error}") from error
+    for line in lines:
+        if line and not line.startswith("#"):
+            targets["d" if line.endswith("/") else "f"].append(line.rstrip("/"))
+    return targets
 
 class ScanProgress:
     def __init__(self, root, enabled):

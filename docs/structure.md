@@ -71,7 +71,8 @@ role, such as being sourced by other scripts.
 | `scripts/package-manager/bun-update.sh` | bun wrapper — `bun outdated`, augmentation, reads cooldown from `bunfig.toml` or `~/.bunfig.toml` |
 | `scripts/tests/` | Isolated shell-script regression tests, plus tests for scripts shipped by repo-authored skills — run with `python3 scripts/run-tests.py` |
 | `scripts/run-tests.py` | Runs `scripts/tests` in parallel batches with an isolated `DOTFILES_STATE_HOME`, and fails on skips, missing tests or writes to the real run log. Development script, no alias |
-| `scripts/lib/clean-targets.sh` | Shared generated-artifact lists and matching patterns for cleanup, clean-copy, repository-audit, and branch-pruning scripts |
+| `scripts/lib/clean-targets.txt` | The shared generated-artifact list, one entry per line; a trailing `/` marks a folder. Read by `clean-targets.sh` and `filesystem.clean_targets()` |
+| `scripts/lib/clean-targets.sh` | Bash arrays and matching patterns built from `clean-targets.txt`, for cleanup, clean-copy, repository-audit, and branch-pruning scripts |
 | `scripts/lib/filesystem.py` | Shared cloud-safe filesystem metadata, sizing, cache paths and report warnings, used by file reports and cleanup commands |
 | `scripts/lib/agent_storage.py` | Metadata-only agent storage locations, symlink- and cloud-safe metadata reads and the `clean-agents --inspect` report |
 | `scripts/lib/stale-branches.sh` | Shared stale-branch and worktree classification for `prune-branches.sh` and the read-only section in `audit-repo.sh` |

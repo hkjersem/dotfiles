@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
-# Shared generated artifacts.
+# Shared generated artifacts, listed in clean-targets.txt, as arrays and match patterns.
 
-CLEAN_DIR_TARGETS=(
-    node_modules dist .dist build .build out .out coverage .coverage
-    .next .nuxt .output .turbo .cache .parcel-cache .vite .svelte-kit
-    .docusaurus .vinext storybook-static
-    test-results playwright-report blob-report .nyc_output
-    __pycache__ .pytest_cache .venv venv
-)
-
-CLEAN_FILE_TARGETS=(
-    "*.tsbuildinfo"
-    .eslintcache
-    .stylelintcache
-    .oxlintcache
-)
-
+CLEAN_DIR_TARGETS=()
+CLEAN_FILE_TARGETS=()
+while IFS= read -r clean_target || [[ -n "$clean_target" ]]; do
+    case "$clean_target" in
+        ""|"#"*) ;;
+        */) CLEAN_DIR_TARGETS+=("${clean_target%/}") ;;
+        *) CLEAN_FILE_TARGETS+=("$clean_target") ;;
+    esac
+done < "$(dirname "${BASH_SOURCE[0]}")/clean-targets.txt" || return 1 2>/dev/null || exit 1
 CLEAN_DIR_TARGETS_REGEX=""
 for clean_target in "${CLEAN_DIR_TARGETS[@]}"; do
     clean_target="${clean_target//./\\.}"

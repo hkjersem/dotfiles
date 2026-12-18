@@ -522,7 +522,7 @@ def size_cache_path(root, args):
                 args.clean_git, args.local_only,
                 sorted(set(report_excludes(args)))]
     if args.clean or args.clean_git:
-        settings.append((Path(__file__).resolve().parent / "lib" / "clean-targets.sh").read_text())
+        settings.append((Path(__file__).resolve().parent / "lib" / "clean-targets.txt").read_text())
     key = hashlib.sha256(json.dumps(settings).encode()).hexdigest()
     base = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     return base / "dotfiles" / "files-sizes" / f"{key}.json"

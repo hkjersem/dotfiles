@@ -11,10 +11,11 @@ import sys
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-CLEAN_TARGETS = SCRIPT_DIR / "lib" / "clean-targets.sh"
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPT_DIR))
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 import command_help  # noqa: E402
+from lib import filesystem  # noqa: E402
 import output as terminal_output  # noqa: E402
 
 
@@ -88,18 +89,8 @@ def make_parser():
 
 
 def clean_targets():
-    command = (
-        'source "$1" || exit; '
-        'printf "%s\\0" "${CLEAN_DIR_TARGETS[@]}" "${CLEAN_FILE_TARGETS[@]}"'
-    )
-    result = subprocess.run(
-        ["/bin/bash", "-c", command, "search-clean-targets", str(CLEAN_TARGETS)],
-        check=False, capture_output=True,
-    )
-    if result.returncode:
-        message = result.stderr.decode("utf-8", "replace").strip()
-        raise RuntimeError(message or "could not load shared clean-target exclusions")
-    return [value.decode("utf-8") for value in result.stdout.split(b"\0") if value]
+    targets = filesystem.clean_targets()
+    return targets["d"] + targets["f"]
 
 
 def rg_arguments(args):

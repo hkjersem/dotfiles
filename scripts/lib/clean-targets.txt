@@ -1,0 +1,36 @@
+# Generated artifacts and dependency folders that cleanup, copy, search and audit commands skip or remove.
+# One name or glob per line; a trailing / marks a folder. Read by clean-targets.sh and lib/filesystem.py.
+
+node_modules/
+dist/
+.dist/
+build/
+.build/
+out/
+.out/
+coverage/
+.coverage/
+.next/
+.nuxt/
+.output/
+.turbo/
+.cache/
+.parcel-cache/
+.vite/
+.svelte-kit/
+.docusaurus/
+.vinext/
+storybook-static/
+test-results/
+playwright-report/
+blob-report/
+.nyc_output/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
+.oxlintcache

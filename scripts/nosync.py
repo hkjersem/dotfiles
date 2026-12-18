@@ -9,9 +9,11 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import output  # noqa: E402
 import command_help  # noqa: E402
+from lib import filesystem  # noqa: E402
 
 
 ATTRIBUTE = "com.apple.fileprovider.ignore#P"
@@ -97,17 +99,7 @@ def find_folders(names, *, skip_git=False, excludes=()):
 
 
 def clean_dir_targets():
-    library = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib", "clean-targets.sh")
-    result = subprocess.run(
-        ["/bin/bash", "-c",
-         'source "$1" || exit\nprintf "%s\\0" "${CLEAN_DIR_TARGETS[@]}"',
-         "nosync-clean-targets", library],
-        capture_output=True,
-    )
-    if result.returncode:
-        detail = os.fsdecode(result.stderr).strip()
-        raise RuntimeError(detail or "could not load shared clean targets")
-    return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+    return filesystem.clean_targets()["d"]
 
 
 def find_gitignore_folders(ignore_file, excludes):
