@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: true
+          submodules: recursive
       - name: Verify Apple Silicon, supported macOS and bundled Bash
         run: |
           [[ "$(uname -m)" == arm64 ]]
