@@ -31,7 +31,7 @@ Large worktrees can take time; delayed terminal progress is shown. Existing
 
 With GitHub Actions workflows and a remote, the build section reads the current
 branch's last 20 runs through `gh run list`, which contacts GitHub even with
-`--no-package-manager`. A passing latest run is a check; a failed, timed-out or
+`--no-package-manager`; `--offline` skips it. A passing latest run is a check; a failed, timed-out or
 unstartable latest run is an issue, with the number of consecutive failed runs
 and the date the streak began, so a branch that has been red for days stands
 out. Cancelled or skipped runs and newer in-progress runs are reported as notes.
@@ -47,6 +47,8 @@ pnpm's global cooldown lookup; skipped checks are reported, not counted as clean
 It also skips stale-branch classification, which can run configured Git hooks
 and merge drivers. Git lazy fetching and optional index writes are disabled;
 missing local objects fail the check instead of being downloaded.
+`--offline` does the same and also skips the CI results, so the audit makes
+no network calls.
 File-based package metadata, project/home cooldown configuration, Git signals,
 roadmap validation, test discovery and build configuration checks remain.
 
@@ -105,10 +107,10 @@ tree and every child process resolving a bare `node` through
 
 ## Reading the results
 
-When every check ran, without `--skip-security` or `--no-package-manager`,
-the audit is recorded for the main repository in the `dotfiles-due` run log,
-whatever it found. It changes nothing in the repository; see
-[dotfiles-due](dotfiles-due.md).
+When every check ran, without `--skip-security`, `--no-package-manager` or
+`--offline`, the audit is recorded for the main repository in the
+`dotfiles-due` run log, whatever it found. It changes nothing in the
+repository; see [dotfiles-due](dotfiles-due.md).
 
 Findings are triage indicators, not a security verdict or measured test
 coverage. Git-history signals (churn, ownership concentration, fix and

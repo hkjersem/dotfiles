@@ -182,7 +182,7 @@ COMMANDS = (
             cadence=(Cadence("repo", 30, "prune-branches"),)),
     Command("audit-repo", "repos", "Triage Git activity, workspaces, tests and dependencies",
             "Read-only on the repository; a fully completed audit is recorded for dotfiles-due. Audit, outdated and CI-result checks may use the network.",
-            ("audit-repo", "audit-repo --workspaces", "audit-repo --skip-security"),
+            ("audit-repo", "audit-repo --workspaces", "audit-repo --skip-security", "audit-repo --offline"),
             agent_run="bash ~/.dotfiles/scripts/audit-repo.sh",
             agent_reference="references/audit-repo.md",
             cadence=(Cadence("repo", 30, "audit-repo"),)),

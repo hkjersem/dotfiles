@@ -519,6 +519,7 @@ audit-repo
 audit-repo --dir ../project --since "6 months ago"
 audit-repo --skip-security
 audit-repo --no-package-manager    # local checks without package-manager or Node execution
+audit-repo --offline               # the same, and no CI results, so no network calls
 ```
 
 It also checks documentation file names and link case, validates skill-managed

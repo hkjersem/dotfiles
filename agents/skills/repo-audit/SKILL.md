@@ -50,12 +50,15 @@ available. Skip it for supplied snapshots and non-Git targets.
 Read `~/.dotfiles/agents/skills/dotfiles/references/audit-repo.md`, then run:
 
 ```sh
-bash "$HOME/.dotfiles/scripts/audit-repo.sh" --no-package-manager --dir "<target>"
+bash "$HOME/.dotfiles/scripts/audit-repo.sh" --offline --dir "<target>"
 ```
 
-Keep `--no-package-manager` unless the task explicitly authorizes package-manager
-execution and its network access. `--skip-security` is not a substitute: it still
-runs outdated and configuration commands.
+`--offline` skips package-manager execution and the CI results that `gh` reads
+from GitHub, so the helper makes no network calls. When the task authorizes
+network access but not package-manager execution, `--no-package-manager` keeps
+the CI results. Drop both only when the task explicitly authorizes
+package-manager execution and its network access. `--skip-security` is not a
+substitute: it still runs outdated and configuration commands.
 If the helper, its reference or a dependency is missing, report that gap and
 continue manual inspection. If access is blocked or the flag is unsupported,
 report it without bypassing restrictions or retrying without the flag. Never

@@ -12,6 +12,7 @@
 #   --since PERIOD   Git lookback for churn/firefighting (default: "1 year ago")
 #   --skip-security  Skip package manager security audit
 #   --no-package-manager  Skip package managers and Node execution
+#   --offline        No network access: --no-package-manager and no CI results
 #   -h, --help       Show this help
 
 set -uo pipefail
@@ -33,6 +34,7 @@ TARGET_DIR="$PWD"
 SINCE="1 year ago"
 SKIP_AUDIT=false
 NO_PACKAGE_MANAGER=false
+OFFLINE=false
 WORKSPACES=false
 
 usage() {
@@ -48,6 +50,7 @@ Options:
   --since PERIOD         Lookback duration (e.g. 7d, 1d12h) or Git date expression (default: "1 year ago")
   --skip-security        Skip package manager security audit
   --no-package-manager   Skip package managers and Node execution; keep local checks
+  --offline              Make no network calls: --no-package-manager without CI results
   --workspaces           Report allocated sizes and assessments of registered worktrees
   -h, --help             Show this help
 
@@ -65,6 +68,7 @@ while [[ $# -gt 0 ]]; do
                 SINCE="$2"; shift 2 ;;
     --skip-security) SKIP_AUDIT=true; shift ;;
     --no-package-manager) NO_PACKAGE_MANAGER=true; shift ;;
+    --offline) OFFLINE=true; NO_PACKAGE_MANAGER=true; shift ;;
     --workspaces) WORKSPACES=true; shift ;;
     --help|-h)  usage; exit $? ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
@@ -1183,6 +1187,10 @@ section_start "Build Signals"
 CI_RUN_LIMIT=20
 ci_results() {
   local branch result kind
+  if $OFFLINE; then
+    info "CI results skipped (--offline)"
+    return
+  fi
   if ! command -v gh &>/dev/null; then
     info "GitHub CLI not installed — CI results not checked"
     return

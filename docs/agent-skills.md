@@ -201,7 +201,7 @@ files instead of duplicating logic. They follow their own triggers; the user
 does not have to say "dotfiles" for such an integration. Only skills explicitly
 intended for standalone distribution must avoid dotfiles dependencies.
 
-The `repo-audit` skill uses `audit-repo --no-package-manager` as a local triage
+The `repo-audit` skill uses `audit-repo --offline` as a local triage
 helper when available, then investigates its leads. Snapshots and missing
 tooling still support manual inspection; a missing or blocked check is reported.
 

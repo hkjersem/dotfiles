@@ -640,6 +640,18 @@ class AuditRepoTests(unittest.TestCase):
         self.assertIn("gh: not logged in", result.stdout)
         self.assertNotIn("CI failing", result.stdout)
 
+    def test_offline_skips_ci_results_and_package_managers(self):
+        self.package("pnpm")
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.add_remote()
+        self.state["gh_run"] = {"stdout": "[]"}
+        result = self.run_audit("--offline")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CI results skipped (--offline)", result.stdout)
+        self.assertIn("Security audit skipped (--no-package-manager)", result.stdout)
+        for tool in ("gh", "npm", "pnpm", "node", "corepack"):
+            self.assertEqual(self.calls(tool), [], f"{tool} ran:\n{result.stdout}")
+
     def test_documentation_names_placement_and_link_casing(self):
         self.state.update(commits=[], authors="")
         self.write("AGENTS.md", "# Rules\n")

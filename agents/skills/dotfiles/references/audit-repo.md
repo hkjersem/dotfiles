@@ -1,6 +1,6 @@
 # audit-repo
 
-Run as `bash ~/.dotfiles/scripts/audit-repo.sh [--dir PATH] [--since PERIOD] [--no-package-manager] [--skip-security]`.
+Run as `bash ~/.dotfiles/scripts/audit-repo.sh [--dir PATH] [--since PERIOD] [--no-package-manager] [--offline] [--skip-security]`.
 Details: `~/.dotfiles/docs/audit-repo.md`.
 
 It reports Git activity, ownership, churn, source sizes, test-file
@@ -18,6 +18,9 @@ lookup. Stale-branch classification is also skipped because configured Git hooks
 and merge drivers can execute code. Git lazy fetching and optional index writes
 are disabled; missing local objects fail the check rather than being downloaded.
 Project cooldown configuration is still inspected without running tools.
+It still reads CI results through `gh`, which contacts GitHub; `--offline`
+implies `--no-package-manager` and skips CI results too, so nothing uses the
+network.
 
 Without that flag, it runs the package manager selected by the repository.
 Corepack may download and execute that selected version or URL; audit and
