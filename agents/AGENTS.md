@@ -30,6 +30,9 @@
   compatibility, persisted data, permissions, or recovery. Ask before
   implementing when plausible alternatives materially change the outcome;
   otherwise state the assumption briefly.
+- Never store anything in an agent's own memory feature. Record durable facts
+  and decisions in the repository, such as its docs or instructions, so any
+  model or agent can use them.
 
 ## Tests
 
