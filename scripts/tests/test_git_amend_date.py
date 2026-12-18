@@ -640,18 +640,16 @@ class AmendDateTests(unittest.TestCase):
         self.git("branch", "other")
         for action in ("commit", "branch"):
             with self.subTest(action=action):
-                def during_confirmation(args, **kwargs):
-                    if args[0] == "/bin/bash":
-                        command = (["git", "update-ref", "HEAD", parent.decode()]
-                                   if action == "commit" else ["git", "checkout", "-q", "other"])
-                        real_run(command, cwd=self.work, env=self.env, check=True, capture_output=True)
-                        return subprocess.CompletedProcess(args, 0)
-                    return real_run(args, **kwargs)
+                def during_confirmation(prompt):
+                    command = (["git", "update-ref", "HEAD", parent.decode()]
+                               if action == "commit" else ["git", "checkout", "-q", "other"])
+                    real_run(command, cwd=self.work, env=self.env, check=True, capture_output=True)
+                    return True
                 previous = Path.cwd()
                 try:
                     os.chdir(self.work)
                     with patch.dict(os.environ, self.env, clear=True), \
-                            patch.object(module.subprocess, "run", side_effect=during_confirmation), \
+                            patch.object(module.output, "confirm", side_effect=during_confirmation), \
                             redirect_stdout(io.StringIO()):
                         with self.assertRaises(ValueError):
                             module.amend("--shift-seconds", "3600")

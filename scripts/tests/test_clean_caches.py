@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_output import piped_stdin
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "clean-caches.py"
 SPEC = importlib.util.spec_from_file_location("clean_caches_command", SCRIPT.parent / "lib/cache_cleaners.py")
@@ -232,26 +234,13 @@ class CleanCachesTests(unittest.TestCase):
         self.assertIn("Nothing cleaned", text)
         self.assertFalse(any(cmd == ["uv", "cache", "clean"] for cmd, _ in self.calls))
 
-    def test_shared_single_key_confirmation_and_closed_input(self):
-        for status in (0, 1):
-            with patch.object(CACHES.subprocess, "run",
-                              return_value=subprocess.CompletedProcess([], status)) as run:
-                self.assertEqual(CACHES.confirm_cleanup(), status == 0)
-                command = run.call_args.args[0]
-                self.assertEqual(command[:2], ["/bin/bash", "-c"])
-                self.assertIn('confirm_apply "Clean these global caches?" false false', command[2])
-        for answer, expected in (("y", True), ("Y", True), ("n", False), ("\n", False),
-                                 ("\x1b", False), ("", False)):
-            script = (
-                'source "$1" || exit; confirm_apply "Clean these global caches?" false false'
-            )
-            result = subprocess.run(
-                ["/bin/bash", "-c", script, "test",
-                 str(SCRIPT.parent / "package-manager/_update-lib.sh")],
-                input=answer, text=True, capture_output=True,
-            )
-            self.assertEqual(result.returncode == 0, expected, result.stdout)
-            self.assertIn("[y/N]", result.stdout)
+    def test_confirmation_reads_one_answer_from_stdin(self):
+        for answer, expected in (("y", True), ("n", False), ("\n", False), ("", False)):
+            with self.subTest(answer=answer), piped_stdin(answer) as stdin, \
+                    patch.object(CACHES.sys, "stdin", stdin), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(CACHES.confirm_cleanup(), expected)
+            self.assertIn("Clean these global caches? [y/N]", stdout.getvalue())
 
     def test_dry_run_never_requests_confirmation(self):
         with patch.object(CACHES, "confirm_cleanup", side_effect=AssertionError("prompted")), \

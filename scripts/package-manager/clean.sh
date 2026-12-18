@@ -260,7 +260,7 @@ fi
 
 $DRY_RUN && exit 0
 
-confirm_apply "Apply ${cleanup_count} cleanup(s)?" "$AUTO_YES" || exit 0
+confirm_apply "Apply ${cleanup_count} cleanup(s)?" "$AUTO_YES" true || exit 0
 
 if [[ ${#UNUSED_CATALOG_PKGS[@]} -gt 0 ]]; then
   pnpm_remove_catalog_keys "${UNUSED_CATALOG_PKGS[@]}"

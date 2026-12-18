@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import socket
 import stat
-import subprocess
 import sys
 import tempfile
 
@@ -101,13 +100,7 @@ def main():
                 else:
                     output.note(safe)
             sys.stdout.flush()
-            library = Path(__file__).resolve().parent / "package-manager/_update-lib.sh"
-            result = subprocess.run([
-                "/bin/bash", "-c",
-                'source "$1" || exit 2; confirm_apply "Delete this history entry?" false false',
-                "history-delete-confirm", str(library),
-            ])
-            return result.returncode
+            return 0 if output.confirm("Delete this history entry?") else 1
         except OSError as error:
             print(f"Error: {error}", file=sys.stderr)
             return 2

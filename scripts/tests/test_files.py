@@ -1,5 +1,6 @@
 """Read-only filesystem reports, using isolated temporary trees."""
 
+import argparse
 import contextlib
 import ctypes
 import errno
@@ -1241,10 +1242,25 @@ class FilesTests(unittest.TestCase):
                     FILES.main(args)
                 self.assertEqual(caught.exception.code, 2)
 
-    def test_ages_combine_units_largest_first(self):
-        for value, seconds in (("2h15m", 8100), ("1w2d3h4m", 788640), ("1d12h", 129600), ("0m", 0)):
+    def test_ages_combine_units_largest_first_in_python_and_bash(self):
+        age_sh = SCRIPT.parent / "lib" / "age.sh"
+
+        def bash_seconds(value):
+            result = subprocess.run(
+                ["/bin/bash", "-c", 'source "$1" && is_age "$2" && parse_age_seconds "$2"',
+                 "test", str(age_sh), value], capture_output=True, text=True)
+            return int(result.stdout) if result.returncode == 0 else None
+
+        for value, seconds in (("2h15m", 8100), ("1w2d3h4m", 788640), ("1d12h", 129600),
+                               ("0m", 0), ("30m", 1800), ("99999999m", 5999999940)):
             with self.subTest(value=value):
                 self.assertEqual(FILES.age_arg(value), seconds)
+                self.assertEqual(bash_seconds(value), seconds)
+        for value in ("", "15m2h", "1h1h", "2h15", "2h 15m", "7", "1y", "-1d"):
+            with self.subTest(value=value):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    FILES.age_arg(value)
+                self.assertIsNone(bash_seconds(value))
 
     def test_cli_escapes_control_characters_and_refuses_symlink_root(self):
         (self.root / "line\nbreak").touch()

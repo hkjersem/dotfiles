@@ -93,14 +93,7 @@ def builder_identity(context, builder):
 
 
 def confirm_cleanup(prompt="Clean selected Docker data?"):
-    library = Path(__file__).resolve().parent / "package-manager/_update-lib.sh"
-    result = subprocess.run(
-        ["/bin/bash", "-c", 'source "$1" || exit; confirm_apply "$2" false false',
-         "clean-docker-confirm", str(library), prompt],
-    )
-    if result.returncode not in (0, 1):
-        raise OSError(f"confirmation failed with status {result.returncode}")
-    return result.returncode == 0
+    return output.confirm(prompt)
 
 
 def build_cache_candidates(context, builder):

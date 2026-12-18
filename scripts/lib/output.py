@@ -111,3 +111,45 @@ def summary(issues, warnings, all_good, stream=None):
         print(f"  {mark('fail', stream)} {issues} issue(s) found", file=stream)
     if warnings:
         print(f"  {mark('warn', stream)} {warnings} warning(s) found", file=stream)
+
+
+def _read_key(fd):
+    """One character from fd, like Bash's read -r -s -n1: no echo and no Enter needed on a terminal."""
+    def read_char():
+        first = os.read(fd, 1)
+        if not first or first[0] < 0xC0:
+            return first
+        size = 2 if first[0] < 0xE0 else 3 if first[0] < 0xF0 else 4
+        return first + os.read(fd, size - 1)
+    if not os.isatty(fd):
+        return read_char()
+    import termios
+    saved = termios.tcgetattr(fd)
+    attributes = termios.tcgetattr(fd)
+    attributes[3] &= ~(termios.ECHO | termios.ICANON)
+    attributes[6][termios.VMIN], attributes[6][termios.VTIME] = 1, 0
+    try:
+        # Like Bash, wait for the prompt to drain but keep keys typed ahead.
+        termios.tcsetattr(fd, termios.TCSADRAIN, attributes)
+        return read_char()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def confirm(prompt, default_yes=False):
+    """Ask a single-key yes/no question on stdout; mirrors confirm_apply in output.sh.
+
+    Closed or empty input is no answer, not Enter; only Enter may accept the default.
+    """
+    print(f"{prompt} {'[y/n]' if default_yes else '[y/N]'} ", end="", flush=True)
+    try:
+        key = _read_key(sys.stdin.fileno())
+    except (OSError, ValueError):
+        key = b""
+    if not key:
+        print("\nAborted: no answer.", flush=True)
+        return False
+    print(flush=True)
+    accepted = key in (b"y", b"Y") or (default_yes and key == b"\n")
+    print("" if accepted else "Aborted.", flush=True)
+    return accepted

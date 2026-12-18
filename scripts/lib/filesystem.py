@@ -41,7 +41,7 @@ class CloudOnlyDirectoryError(OSError):
 
 
 def age_arg(value):
-    """Units combine largest first, each at most once, as in pm-utils.sh parse_age_seconds."""
+    """Units combine largest first, each at most once, as in age.sh parse_age_seconds."""
     match = re.fullmatch(r"(?:([0-9]+)w)?(?:([0-9]+)d)?(?:([0-9]+)h)?(?:([0-9]+)m)?", value)
     if not value or not match:
         raise argparse.ArgumentTypeError("use an age such as 30m, 24h, 7d, 2w or 2h15m")

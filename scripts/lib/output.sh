@@ -20,6 +20,7 @@
 #   out_row "$OUT_OK" "Label" "detail"   a status line with a label padded to a column
 #   out_table_header "%-20s  %s" "A" "B"   a bold table header row; use the same format for the rows
 #   out_summary ISSUES WARNINGS "All good"   the Summary section of an audit: counts, or the all-good line
+#   confirm_apply "Prompt?" [auto_yes] [default_yes]   a single-key y/N question; mirrored by output.confirm()
 #
 # Colours apply only when stdout is a terminal and NO_COLOR is unset, so pipes and logs stay plain;
 # the symbols carry the meaning without colour.
@@ -142,4 +143,58 @@ out_summary() {
   [[ "$1" -gt 0 ]] && printf '  %s %s issue(s) found\n' "$OUT_FAIL" "$1"
   [[ "$2" -gt 0 ]] && printf '  %s %s warning(s) found\n' "$OUT_WARN" "$2"
   return 0
+}
+
+confirm_apply() {
+  local prompt="$1"
+  local auto_yes="${2:-false}"
+  local default_yes="${3:-false}"
+  if [[ "$auto_yes" == "true" ]]; then
+    return 0
+  fi
+
+  if [[ "$default_yes" == "true" ]]; then
+    printf "%s [y/n] " "$prompt"
+  else
+    printf "%s [y/N] " "$prompt"
+  fi
+  local confirm=""
+  # Closed or empty input is no answer, not Enter; only Enter may accept the default.
+  if ! IFS= read -r -s -n1 confirm; then
+    echo ""
+    echo "Aborted: no answer."
+    return 1
+  fi
+  echo ""
+  if [[ "$default_yes" == "true" ]]; then
+    case "$confirm" in
+      ""|[Yy])
+        echo ""
+        return 0
+        ;;
+      $'\e'|[Nn])
+        echo "Aborted."
+        return 1
+        ;;
+      *)
+        echo "Aborted."
+        return 1
+        ;;
+    esac
+  else
+    case "$confirm" in
+      [Yy])
+        echo ""
+        return 0
+        ;;
+      ""|$'\e'|[Nn])
+        echo "Aborted."
+        return 1
+        ;;
+      *)
+        echo "Aborted."
+        return 1
+        ;;
+    esac
+  fi
 }

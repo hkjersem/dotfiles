@@ -77,13 +77,14 @@ role, such as being sourced by other scripts.
 | `scripts/lib/stale-branches.sh` | Shared stale-branch and worktree classification for `prune-branches.sh` and the read-only section in `audit-repo.sh` |
 | `scripts/wipe-clean-preview.py` | Filters and previews wipe-clean's targets by age and size; unreadable metadata aborts cleanup |
 | `scripts/lib/command-line-tools.sh` | Command Line Tools check (via `brew doctor`) and update through Software Update; used by `update.sh` and `audit.sh` |
-| `scripts/lib/output.sh`, `scripts/lib/output.py` | Shared terminal output style for Bash and Python scripts; `scripts/tests/test_output.py` checks both print the same bytes. See [docs/writing-scripts.md](writing-scripts.md) |
+| `scripts/lib/output.sh`, `scripts/lib/output.py` | Shared terminal output style and single-key y/N prompt for Bash and Python scripts; `scripts/tests/test_output.py` checks both print the same bytes. See [docs/writing-scripts.md](writing-scripts.md) |
 | `scripts/lib/codex_app_server.py` | Shared client for `codex app-server` (JSON-RPC over stdio), used by `codex-resume` and `clean-agents` |
 | `scripts/lib/chat_cleanup.py` | Plans and applies confirmed chat cleanup for `clean-agents`; keeps in-use, named, scheduled, pinned and subagent chats |
 | `scripts/lib/copilot-sessions.mjs` | Node bridge to the installed Copilot runtime's session API: `checkInUse` and exact-ID `bulkDelete`, reading a JSON request on stdin |
 | `scripts/prune-age.py` | Retention-age check for `prune-branches --older-than` |
 | `scripts/lib/file_sizes.py` | Native macOS `getattrlistbulk` directory reader used by `files sizes`; batches file-byte metadata without per-file stat calls or compiled helpers |
-| `scripts/lib/pm-utils.sh` | Shared package-manager duration and configuration parsing helpers, also used by repository audit |
+| `scripts/lib/age.sh` | Command-line duration helpers (`2h15m`, `1w2d`) for Bash scripts; `filesystem.age_arg` parses the same syntax in Python |
+| `scripts/lib/pm-utils.sh` | Shared package-manager cooldown duration and configuration parsing helpers, also used by repository audit; sources `age.sh` |
 | `scripts/lib/cache_cleaners.py` | Shared configured cache discovery, native cleaners and cleanup previews, used by `files caches --include-configured` and `clean-caches` |
 | `scripts/lib/orphan_caches.py` | Recognised conventional orphan-cache artifact plans and descriptor-anchored deletion; preserves Go fuzz inputs and unknown entries |
 | `macos/applications.sh` | Bootstrap script — installs brew formulae and tools |

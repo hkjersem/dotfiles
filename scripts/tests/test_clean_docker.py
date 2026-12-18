@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_output import piped_stdin
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "clean-docker.py"
 SPEC = importlib.util.spec_from_file_location("clean_docker", SCRIPT)
@@ -715,18 +717,11 @@ class CleanDockerTests(unittest.TestCase):
 
 class DockerConfirmationTests(unittest.TestCase):
     def test_closed_input_declines_shared_confirmation(self):
-        run = subprocess.run
-        with tempfile.TemporaryDirectory() as home:
-            with patch.dict(os.environ, {"HOME": home, "XDG_CONFIG_HOME": home}), \
-                    patch.object(DOCKER.subprocess, "run", side_effect=lambda command: run(
-                        command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)):
-                self.assertFalse(DOCKER.confirm_cleanup())
-
-    def test_confirmation_failure_is_reported(self):
-        with patch.object(DOCKER.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)):
-            with self.assertRaisesRegex(OSError, "confirmation failed with status 7"):
-                DOCKER.confirm_cleanup()
-
+        with piped_stdin("") as stdin, patch.object(DOCKER.sys, "stdin", stdin), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertFalse(DOCKER.confirm_cleanup())
+        self.assertIn("Clean selected Docker data? [y/N]", stdout.getvalue())
+        self.assertIn("Aborted: no answer.", stdout.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

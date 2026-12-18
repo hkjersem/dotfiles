@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from test_output import piped_stdin
 import uuid
 
 
@@ -357,13 +359,13 @@ class PackagePlanTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 1, "", "")]):
             AGENTS.require_offline()
 
-    def test_confirmation_uses_shared_bash_prompt(self):
-        with patch.object(AGENTS.subprocess, "run",
-                          return_value=subprocess.CompletedProcess([], 1)) as run:
-            self.assertFalse(AGENTS.confirm_cleanup())
-        self.assertEqual(run.call_args.args[0][:2], ["/bin/bash", "-c"])
-        self.assertIn("confirm_apply", run.call_args.args[0][2])
-
+    def test_confirmation_reads_one_answer_from_stdin(self):
+        for answer, expected in (("y", True), ("n", False), ("", False)):
+            with self.subTest(answer=answer), piped_stdin(answer) as stdin, \
+                    patch.object(AGENTS.sys, "stdin", stdin), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(AGENTS.confirm_cleanup("Remove?"), expected)
+            self.assertIn("Remove? [y/N]", stdout.getvalue())
     def test_apply_preserves_pins_and_markers_but_removes_unprotected_version(self):
         packages = {version: self.package(version) for version in
                     ("1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5")}

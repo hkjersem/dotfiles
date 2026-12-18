@@ -384,16 +384,8 @@ def amend(mode, value, commit="HEAD", started_at=None):
     elif git("remote").strip() and not git("for-each-ref", "--format=%(refname)", "refs/remotes").strip():
         output.row("warn", "Pushed status unknown", "No local remote-tracking refs; no fetch was run.")
     sys.stdout.flush()
-    library = Path(__file__).resolve().parent / "package-manager/_update-lib.sh"
-    confirmation = subprocess.run([
-        "/bin/bash", "-c",
-        'source "$1" || exit 2; confirm_apply "Change these commit dates?" false false',
-        "amend-date-confirm", str(library),
-    ])
-    if confirmation.returncode == 1:
+    if not output.confirm("Change these commit dates?"):
         return 0
-    if confirmation.returncode:
-        raise ValueError("confirmation failed")
     if git("rev-parse", "--symbolic-full-name", "HEAD").strip().decode() != reference:
         raise ValueError("the checked-out branch changed during confirmation; nothing was changed")
     rewritten = {}

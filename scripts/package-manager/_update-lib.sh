@@ -495,60 +495,6 @@ join_lines() {
   done
 }
 
-confirm_apply() {
-  local prompt="$1"
-  local auto_yes="${2:-false}"
-  local default_yes="${3:-true}"
-  if [[ "$auto_yes" == "true" ]]; then
-    return 0
-  fi
-
-  if [[ "$default_yes" == "true" ]]; then
-    printf "%s [y/n] " "$prompt"
-  else
-    printf "%s [y/N] " "$prompt"
-  fi
-  local confirm=""
-  # Closed or empty input is no answer, not Enter; only Enter may accept the default.
-  if ! IFS= read -r -s -n1 confirm; then
-    echo ""
-    echo "Aborted: no answer."
-    return 1
-  fi
-  echo ""
-  if [[ "$default_yes" == "true" ]]; then
-    case "$confirm" in
-      ""|[Yy])
-        echo ""
-        return 0
-        ;;
-      $'\e'|[Nn])
-        echo "Aborted."
-        return 1
-        ;;
-      *)
-        echo "Aborted."
-        return 1
-        ;;
-    esac
-  else
-    case "$confirm" in
-      [Yy])
-        echo ""
-        return 0
-        ;;
-      ""|$'\e'|[Nn])
-        echo "Aborted."
-        return 1
-        ;;
-      *)
-        echo "Aborted."
-        return 1
-        ;;
-    esac
-  fi
-}
-
 # ── Location detection ────────────────────────────────────────────────────────
 # Returns "catalog", "<path/to/package.json>:<depType>", or "unknown".
 # Calls _find_location_extra first (package-manager-specific hook, e.g. catalog in pnpm).
@@ -971,7 +917,7 @@ run_plan() {
   $DRY_RUN && exit 0
 
   # ── Confirm ─────────────────────────────────────────────────────────────────
-  confirm_apply "Apply ${#P_PKG[@]} update(s)?" "$AUTO_YES" || exit 0
+  confirm_apply "Apply ${#P_PKG[@]} update(s)?" "$AUTO_YES" true || exit 0
 
   # ── Apply ────────────────────────────────────────────────────────────────────
   out_section "Updating"

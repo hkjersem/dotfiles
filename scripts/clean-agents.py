@@ -178,15 +178,7 @@ def require_offline():
 
 
 def confirm_cleanup(prompt="Remove these older Copilot packages?"):
-    library = Path(__file__).resolve().parent / "package-manager/_update-lib.sh"
-    result = subprocess.run([
-        "/bin/bash", "-c",
-        'source "$1" || exit; confirm_apply "$2" false false',
-        "clean-agents-confirm", str(library), prompt,
-    ])
-    if result.returncode not in (0, 1):
-        raise OSError(f"Confirmation failed with status {result.returncode}")
-    return result.returncode == 0
+    return output.confirm(prompt)
 
 
 def removal_plan(path):

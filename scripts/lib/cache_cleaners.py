@@ -465,14 +465,7 @@ def parser():
 
 
 def confirm_cleanup():
-    library = Path(__file__).resolve().parents[1] / "package-manager/_update-lib.sh"
-    result = subprocess.run(
-        ["/bin/bash", "-c", 'source "$1" || exit; confirm_apply "Clean these global caches?" false false',
-         "clean-caches-confirm", str(library)],
-    )
-    if result.returncode not in (0, 1):
-        raise OSError(f"confirmation failed with status {result.returncode}")
-    return result.returncode == 0
+    return output.confirm("Clean these global caches?")
 
 
 def missing_go_cache(cleaner):

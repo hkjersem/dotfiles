@@ -4,8 +4,10 @@ import pty
 import select
 import subprocess
 import sys
+import termios
+import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -118,6 +120,46 @@ def python_output(terminal, no_color):
         output.summary(0, 0, "All good")
         output.summary(2, 1, "All good")
     return stream.getvalue()
+
+
+@contextmanager
+def piped_stdin(answer):
+    """A readable stdin that holds answer, then reports end of input."""
+    reader, writer = os.pipe()
+    os.write(writer, answer.encode())
+    os.close(writer)
+    with os.fdopen(reader) as stream:
+        yield stream
+
+
+def confirm_commands(default_yes):
+    """default_yes None omits the argument, so each helper's own default applies."""
+    flag = "" if default_yes is None else (" false true" if default_yes else " false false")
+    argument = "" if default_yes is None else f", {default_yes}"
+    suffix = " (default)" if default_yes is None else ""
+    bash = ["/bin/bash", "-c", f'source "$1"; confirm_apply "Go?"{flag}', "test", str(LIB / "output.sh")]
+    python = [sys.executable, "-c",
+              f"import sys; sys.path.insert(0, sys.argv[1]); import output; "
+              f"sys.exit(0 if output.confirm('Go?'{argument}) else 1)", str(LIB)]
+    return {"bash" + suffix: bash, "python" + suffix: python}
+
+
+def confirm_on_terminal(command, key):
+    """Press key once the prompt has switched the terminal to single-key, no-echo input."""
+    main, follower = pty.openpty()
+    process = subprocess.Popen(command, stdin=follower, stdout=follower, stderr=subprocess.DEVNULL)
+    # The switch waits for the prompt to drain, so keep reading while waiting for it.
+    prompt = b""
+    deadline = time.monotonic() + 10
+    while termios.tcgetattr(follower)[3] & (termios.ECHO | termios.ICANON):
+        if process.poll() is not None or time.monotonic() > deadline:
+            process.kill()
+            raise AssertionError("the prompt never switched to single-key input")
+        if select.select([main], [], [], 0.01)[0]:
+            prompt += os.read(main, 4096)
+    os.write(main, key)
+    rest = read_terminal(main, follower, process)
+    return prompt.decode().replace("\r\n", "\n") + rest, process.wait()
 
 
 class OutputTests(unittest.TestCase):
@@ -234,6 +276,34 @@ out_progress_done
                 self.assertEqual(stream.getvalue(), expected)
                 self.assertEqual(bash_stderr(terminal, script), expected)
 
+
+    def test_confirm_matches_bash_for_each_answer(self):
+        accepted = "Go? [y/N] \n\n"
+        declined = "Go? [y/N] \nAborted.\n"
+        cases = [
+            # (input, default_yes, accepted?, expected output)
+            ("y", False, True, accepted), ("Y", False, True, accepted),
+            ("n", False, False, declined), ("\n", False, False, declined),
+            ("\x1b", False, False, declined), ("x", False, False, declined),
+            ("yes\n", False, True, accepted),
+            ("\n", True, True, "Go? [y/n] \n\n"), ("n", True, False, "Go? [y/n] \nAborted.\n"),
+            ("", False, False, "Go? [y/N] \nAborted: no answer.\n"),
+            ("", True, False, "Go? [y/n] \nAborted: no answer.\n"),
+        ]
+        for answer, default_yes, expected_status, expected in cases:
+            commands = confirm_commands(default_yes)
+            if not default_yes:
+                commands.update(confirm_commands(None))
+            for name, command in commands.items():
+                with self.subTest(answer=answer, default_yes=default_yes, implementation=name):
+                    result = subprocess.run(command, input=answer, text=True, capture_output=True)
+                    self.assertEqual((result.returncode == 0, result.stdout), (expected_status, expected))
+
+    def test_confirm_takes_one_key_without_echo_on_a_terminal(self):
+        for name, command in confirm_commands(False).items():
+            with self.subTest(implementation=name):
+                text, status = confirm_on_terminal(command, b"y")
+                self.assertEqual((status, text), (0, "Go? [y/N] \n\n"))
 
 if __name__ == "__main__":
     unittest.main()

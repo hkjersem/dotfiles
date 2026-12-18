@@ -153,7 +153,7 @@ _update_actions() {
     echo "  $OUT_OK Nothing to update."; exit 0
   fi
   $DRY_RUN && exit 0
-  confirm_apply "Apply ${#names[@]} update(s)?" "$AUTO_YES" || exit 0
+  confirm_apply "Apply ${#names[@]} update(s)?" "$AUTO_YES" true || exit 0
 
   local -a latest_flag=()
   [[ "$ALLOW_MAJOR" == true ]] && latest_flag=(--latest)

@@ -78,8 +78,8 @@ if [[ $# -lt 1 || $# -gt 2 || -z $1 || $1 == -* || ${2:-HEAD} == -* || ( $# == 2
   exit 2
 fi
 commit=${2:-HEAD}
-# shellcheck source=lib/pm-utils.sh
-source "$SCRIPT_DIR/lib/pm-utils.sh"
+# shellcheck source=lib/age.sh
+source "$SCRIPT_DIR/lib/age.sh"
 if seconds=$(parse_age_seconds "$1"); then
   if [[ $mode == --relative-seconds ]]; then
     exec python3 "$SCRIPT_DIR/git-amend-date.py" "$mode" "$seconds" "$commit" "$started_at"

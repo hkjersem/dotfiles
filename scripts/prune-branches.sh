@@ -13,8 +13,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/clean-targets.sh" || exit 1
 # shellcheck source=lib/stale-branches.sh
 source "$SCRIPT_DIR/lib/stale-branches.sh" || exit 1
-# shellcheck source=package-manager/_update-lib.sh
-source "$SCRIPT_DIR/package-manager/_update-lib.sh" || exit 1
+# shellcheck source=lib/age.sh
+source "$SCRIPT_DIR/lib/age.sh" || exit 1
 
 usage() {
   python3 "$SCRIPT_DIR/dotfiles-help.py" --render-help prune-branches <<'EOF'

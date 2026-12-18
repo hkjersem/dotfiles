@@ -30,8 +30,8 @@ EOF
 for arg in "$@"; do
     case "$arg" in -h|--help) show_help; exit 0 ;; esac
 done
-# shellcheck source=lib/pm-utils.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/pm-utils.sh"
+# shellcheck source=lib/age.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/age.sh"
 sort_order=path
 dry_run=false
 older_than=""
@@ -77,8 +77,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/clean-targets.sh
 source "$SCRIPT_DIR/lib/clean-targets.sh"
-# shellcheck source=package-manager/_update-lib.sh
-source "$SCRIPT_DIR/package-manager/_update-lib.sh"
+# shellcheck source=lib/output.sh
+source "$SCRIPT_DIR/lib/output.sh"
 $dry_run && out_dry_run
 
 # A confirmed or empty run counts for each repository whose main working tree root it covered.
