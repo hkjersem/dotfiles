@@ -583,8 +583,7 @@ def codex_in_use():
     except (OSError, subprocess.SubprocessError, ValueError, ExpatError, KeyError, TypeError, AttributeError) as error:
         return f"the Mac's state could not be read: {error or type(error).__name__}"
     used = f"the Mac had input {idle:.0f} seconds ago"
-    # macOS 27 prints bundleID="…"; older versions printed "CFBundleIdentifier"="…".
-    found = re.search(r'(?:"CFBundleIdentifier"|bundleID)="([^"]*)"', info)
+    found = re.search(r'bundleID="([^"]*)"', info)
     if found is None:
         return f"the frontmost app could not be read, and {used}"
     return f"Codex is frontmost, and {used}" if found.group(1) == APP_BUNDLE_ID else None

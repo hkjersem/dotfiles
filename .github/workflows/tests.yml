@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 15
     defaults:
       run:
@@ -20,9 +20,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - name: Verify Apple Silicon and bundled Bash
+      - name: Verify Apple Silicon, supported macOS and bundled Bash
         run: |
           [[ "$(uname -m)" == arm64 ]]
+          # Machines run 27.3 or newer; the hosted image lags behind on point
+          # releases, and 27.x ships the same Bash, Python and Ruby.
+          IFS=. read -r major _ <<< "$(sw_vers -productVersion)"
+          (( major >= 27 ))
           [[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" == 3.2 ]]
           for tool in python3 node jq /usr/bin/python3 /usr/bin/ruby /usr/bin/perl; do
             command -v "$tool"

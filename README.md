@@ -8,7 +8,7 @@ managed by [dotbot](https://github.com/anishathalye/dotbot).
 Start with Xcode Command Line Tools (`xcode-select --install`) and
 [Homebrew](https://brew.sh/). Ensure `git`, `python3`, and `brew` are available
 in the current shell. Setup needs network access and may request administrator
-access. Requires macOS 26.7 or newer; Intel Macs are not supported.
+access. Requires macOS 27.3 or newer; Intel Macs are not supported.
 
 Review `install.conf.yaml` and back up conflicting dotfiles before applying the
 links. Dotbot includes its YAML dependency; no separate pip installation is needed.
