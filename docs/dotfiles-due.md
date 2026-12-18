@@ -34,8 +34,10 @@ The intervals are set in the command registry, `scripts/lib/command_help.py`.
 | `wipe-clean` | Repository | 90 days | A confirmed run, or one with nothing to clean, from the repository root or a folder above it, with or without `--older-than` |
 
 Repo-authored skills listed in `agents/skills/cadence.txt` (`skill-name|scope|days`,
-with 1 to 3650 days) are items too, named `skill <name>`; today `doc-sync` every 30 days and
-`repo-audit` and `agents-md-repair` every 90 days, all per repository. Each of
+with 1 to 3650 days) are items too, named `skill <name>`; today `doc-sync` every 30 days,
+`repo-audit` and `agents-md-repair` every 90 days, and `repo-audit`'s deep mode
+(`repo-audit:deep`) every 180 days, all per repository. A mode's run, recorded
+with `dotfiles-due --done repo-audit:deep`, also counts as a run of the skill itself. Each of
 these skills ends a full run with `dotfiles-due --done <skill>`, which records it
 for the current repository when the skill runs per repository; run it yourself
 for a run the agent did not record. A malformed `cadence.txt` warns and leaves

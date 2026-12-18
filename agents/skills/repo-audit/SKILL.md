@@ -1,6 +1,6 @@
 ---
 name: repo-audit
-description: Audit a repository's engineering health on request, producing prioritized, evidence-backed risks and next actions rather than a generic checklist.
+description: Audit a repository's engineering health on request, producing prioritized, evidence-backed risks and next actions rather than a generic checklist. Covers quick triage and a deep, clean-slate audit that treats docs, instructions and stated reasons as unverified claims and reviews setup, correctness, consolidation and performance.
 ---
 
 # Repository audit
@@ -17,8 +17,8 @@ Interpret these as task parameters, not command-line flags:
 |---|---|
 | Target | Current repository; an explicit path or supplied snapshot takes precedence |
 | Focus | Risks to the project's intended behavior and maintainability; [maintenance cost](#maintenance-cost-focus) when asked what the code costs to keep |
-| Depth | Triage; use deep investigation when requested |
-| Finding limit | At most five prioritized findings, not a quota |
+| Depth | Triage; a [deep clean-slate audit](references/deep.md) when asked for a deep, full or clean-slate audit, or not to trust the docs |
+| Finding limit | Triage: at most five prioritized findings, not a quota. Deep: the five that matter most first, then the rest by area |
 | Network | Off; external access requires explicit authorization within the task |
 
 Discover the target's languages, architecture, tools, and constraints from the
@@ -82,7 +82,8 @@ context, excluding generated code where appropriate. An advisory match alone
 does not establish exploitable application behavior.
 
 Consult [the evidence rubric](references/evidence.md) for deep audits or when
-deciding whether a noisy signal supports a finding.
+deciding whether a noisy signal supports a finding. For a deep audit, also
+follow [the deep clean-slate audit](references/deep.md).
 
 ## Maintenance cost focus
 
@@ -137,5 +138,9 @@ towards when the skill is next due:
 python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done repo-audit
 ```
 
-Skip it for a narrowed or blocked run. A failure here does not change the
+After a whole-repository deep audit, record `--done repo-audit:deep` instead;
+it also counts as an ordinary run.
+
+Skip it for a narrowed or blocked run, or when the task lists the commands you
+may run and this is not one of them. A failure here does not change the
 result; mention it in the report.

@@ -237,6 +237,12 @@ def done(name: str) -> int:
             return 1
     if not run_cadence.record(f"{run_cadence.SKILL} {name}", "completed", repo=repo):
         return 1
+    # A run in a mode, such as repo-audit:deep, also covers the skill's ordinary run.
+    base = name.partition(":")[0]
+    plain = run_cadence.items().get(f"{run_cadence.SKILL} {base}")
+    if base != name and plain is not None and plain[1].scope == known[1].scope:
+        if not run_cadence.record(f"{run_cadence.SKILL} {base}", "completed", repo=repo):
+            return 1
     where = f" for {home_short(repo)}" if repo else ""
     print(f"  {output.mark('ok')} Marked {name} as run today{where}.")
     return 0

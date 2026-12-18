@@ -363,21 +363,30 @@ class ReportTests(RunCadenceTestCase):
         self.assertIsNone(items["skill doc-sync"]["since"])
         self.assertTrue(items["skill repo-audit"]["due"])
 
+    def test_done_for_a_skill_mode_also_counts_as_the_skill_run(self):
+        repo = self.make_repo("work/app")
+        result = self.due("--done", "repo-audit:deep", cwd=repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(entry["item"] for entry in self.entries()),
+                         ["skill repo-audit", "skill repo-audit:deep"])
+        self.assertEqual(self.due("--done", "repo-audit:shallow", cwd=repo).returncode, 1)
+
     def test_skill_cadence_accepts_only_listed_repo_authored_skills(self):
         skills = self.root / "skills"
         (skills / "audit").mkdir(parents=True)
         (skills / "audit/SKILL.md").write_text("---\nname: audit\n---\n")
         cadence = skills / "cadence.txt"
-        cadence.write_text("# comment\n\naudit|repo|30\n")
+        cadence.write_text("# comment\n\naudit|repo|30\naudit:deep|repo|180\n")
         self.assertEqual({name: (item.scope, item.days)
                           for name, item in run_cadence.skill_cadence(cadence).items()},
-                         {"audit": ("repo", 30)})
+                         {"audit": ("repo", 30), "audit:deep": ("repo", 180)})
         (self.root / "outside").mkdir()
         (self.root / "outside/SKILL.md").write_text("---\nname: outside\n---\n")
         (skills / "linked").symlink_to(self.root / "outside")
         for line in ("missing|repo|30", "audit|weekly|30", "audit|repo|0", "audit|repo|3651", "audit|repo",
                      "audit|repo|30\naudit|machine|7", f"{skills / 'audit'}|repo|30", "../outside|repo|30",
-                     "linked|repo|30"):
+                     "linked|repo|30", "audit:|repo|30", "missing:deep|repo|30", "audit:Deep|repo|30",
+                     "audit:deep:x|repo|30"):
             with self.subTest(line=line):
                 cadence.write_text(line + "\n")
                 with self.assertRaises(ValueError):

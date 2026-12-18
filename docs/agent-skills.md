@@ -66,7 +66,8 @@ manifest's source, and never into an agent folder that resolves to
 
 `agents/skills/cadence.txt` gives repo-authored skills that should run
 regularly an interval, as `skill-name|repo or machine|days`; `dotfiles-due`
-lists them when due. A listed skill ends a full run with a "Record the run"
+lists them when due. `skill-name:mode` gives a mode, such as `repo-audit:deep`,
+its own interval. A listed skill ends a full run with a "Record the run"
 step that calls `dotfiles-due.py --done <skill>` when the script exists, so
 the skill still works without this repository. See
 [dotfiles-due](dotfiles-due.md).

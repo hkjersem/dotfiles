@@ -36,11 +36,15 @@ SKILL_CADENCE = Path(__file__).resolve().parents[2] / "agents" / "skills" / "cad
 SKILL = "skill"
 # Skill names as the skills scripts validate them; the cap keeps due dates within the calendar.
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+SKILL_MODE = re.compile(r"[a-z0-9][a-z0-9-]*")
 MAX_DAYS = 3650
 
 
 def skill_cadence(path: Optional[Path] = None) -> Dict[str, command_help.Cadence]:
-    """Repo-authored skills with a cadence, by skill name; raises ValueError for a malformed line."""
+    """Repo-authored skills with a cadence, by skill name; raises ValueError for a malformed line.
+
+    `skill:mode` lists a mode of a skill, such as `repo-audit:deep`, with its own cadence.
+    """
     path = path or SKILL_CADENCE
     skills: Dict[str, command_help.Cadence] = {}
     try:
@@ -52,14 +56,16 @@ def skill_cadence(path: Optional[Path] = None) -> Dict[str, command_help.Cadence
         if not line or line.startswith("#"):
             continue
         parts = line.split("|")
-        if (len(parts) != 3 or not is_skill(path.parent, parts[0])
+        skill, _, mode = parts[0].partition(":")
+        if (len(parts) != 3 or not is_skill(path.parent, skill)
+                or (parts[0] != skill and not SKILL_MODE.fullmatch(mode))
                 or parts[1] not in ("machine", "repo") or not parts[2].isdigit()
                 or not 1 <= int(parts[2]) <= MAX_DAYS or parts[0] in skills):
-            raise ValueError(f"{path}:{number}: expected skill-name|repo or machine|1-{MAX_DAYS} days "
+            raise ValueError(f"{path}:{number}: expected skill-name[:mode]|repo or machine|1-{MAX_DAYS} days "
                              f"for a repo-authored skill listed once: {line}")
+        how = f"the {skill} skill in {mode} mode" if mode else f"the {skill} skill"
         skills[parts[0]] = command_help.Cadence(parts[1], int(parts[2]),
-                                                f"the {parts[0]} skill, or dotfiles-due --done {parts[0]}",
-                                                parts[0])
+                                                f"{how}, or dotfiles-due --done {parts[0]}", parts[0])
     return skills
 
 
