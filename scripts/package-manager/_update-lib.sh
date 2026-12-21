@@ -488,6 +488,125 @@ join_lines() {
   done
 }
 
+# ── Workspace targeting (pmi, pmr) ────────────────────────────────────────────
+# pmi and pmr run `pnpm add` or `pnpm remove` in the package the arguments
+# belong to. They call these steps in order, with their own handling of --root
+# and of runs without packages in between.
+
+# Sets CURRENT_DIR, CURRENT_PACKAGE_DIR and ROOT, then enters ROOT.
+pnpm_target_setup() {
+  CURRENT_DIR="$PWD"
+  CURRENT_PACKAGE_DIR="$(find_nearest_package_dir || true)"
+  _find_pnpm_workspace_root
+  cd "$ROOT" || exit 1
+}
+
+# Usage: pnpm_target_parse <safe-long-flags ERE> ARGS...
+# Sets TARGET_ARGS (everything except --root), TARGET_SPECS (the package specs),
+# TARGET_FORCE_ROOT, TARGET_EXPLICIT (an option already names the target) and
+# TARGET_UNKNOWN_OPTION (a long flag outside the safe list).
+pnpm_target_parse() {
+  local safe_flags="$1"
+  shift
+  TARGET_FORCE_ROOT=false
+  TARGET_EXPLICIT=false
+  TARGET_UNKNOWN_OPTION=false
+  TARGET_ARGS=()
+  TARGET_SPECS=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --root)
+        # shellcheck disable=SC2034  # read by pmi and pmr
+        TARGET_FORCE_ROOT=true
+        ;;
+      --filter|--dir|-F|-C)
+        TARGET_EXPLICIT=true
+        [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 1; }
+        TARGET_ARGS+=("$1")
+        shift
+        TARGET_ARGS+=("$1")
+        ;;
+      --filter=*|--dir=*|--workspace-root|-w|--global|-g)
+        TARGET_EXPLICIT=true
+        TARGET_ARGS+=("$1")
+        ;;
+      --help|-h)
+        show_help
+        exit 0
+        ;;
+      --*)
+        [[ "$1" =~ ^(${safe_flags})$ ]] || TARGET_UNKNOWN_OPTION=true
+        TARGET_ARGS+=("$1")
+        ;;
+      -*)
+        TARGET_ARGS+=("$1")
+        ;;
+      *)
+        TARGET_ARGS+=("$1")
+        TARGET_SPECS+=("$1")
+        ;;
+    esac
+    shift
+  done
+}
+
+# Runs `pnpm VERB` where the context already decides the target: an explicit
+# target option, the current workspace member, or a project without a
+# workspace. Returns only when the target must be inferred from the packages.
+pnpm_target_from_context() {
+  local verb="$1"
+  if $TARGET_EXPLICIT; then
+    cd "$CURRENT_DIR" || exit 1
+    exec pnpm "$verb" "${TARGET_ARGS[@]}"
+  fi
+  if [[ -n "$CURRENT_PACKAGE_DIR" && "$CURRENT_PACKAGE_DIR" != "$ROOT" ]]; then
+    exec pnpm --dir "$CURRENT_PACKAGE_DIR" "$verb" "${TARGET_ARGS[@]}"
+  fi
+  if [[ ! -f "$ROOT/pnpm-workspace.yaml" ]]; then
+    exec pnpm "$verb" "${TARGET_ARGS[@]}"
+  fi
+  if $TARGET_UNKNOWN_OPTION; then
+    echo "Cannot safely infer a workspace target with the provided options. Use --root or pnpm --filter <workspace> $verb ..." >&2
+    exit 1
+  fi
+}
+
+# Usage: pnpm_target_from_packages <verb> <noun>
+# Infers one target for all TARGET_SPECS and runs `pnpm VERB` there. Callers define
+#   _target_for_package PKG SPEC  print root, catalog, workspace:<name> or
+#                                 workspace-dir:<dir>, or print an error and fail
+#   _target_root ARGS...          run the verb in the workspace root
+#   _target_catalog               apply TARGET_SPECS to the catalog (pmi only)
+pnpm_target_from_packages() {
+  local verb="$1" noun="$2" resolved_target="" spec pkg target
+  for spec in "${TARGET_SPECS[@]}"; do
+    pkg="$(pkg_name_from_spec "$spec" || true)"
+    if [[ -z "$pkg" ]]; then
+      echo "Cannot infer a workspace target for '$spec'. Use --root or pnpm --filter <workspace> $verb ..." >&2
+      exit 1
+    fi
+    target="$(_target_for_package "$pkg" "$spec")" || exit 1
+
+    if [[ -z "$resolved_target" ]]; then
+      resolved_target="$target"
+    elif [[ "$resolved_target" != "$target" ]]; then
+      echo "Packages resolve to different targets. Use --root or pnpm --filter <workspace> $verb ..." >&2
+      exit 1
+    fi
+  done
+
+  case "$resolved_target" in
+    catalog)         _target_catalog ;;
+    root)            _target_root "${TARGET_ARGS[@]}" ;;
+    workspace:*)     exec pnpm --filter "${resolved_target#workspace:}" "$verb" "${TARGET_ARGS[@]}" ;;
+    workspace-dir:*) exec pnpm --dir "${resolved_target#workspace-dir:}" "$verb" "${TARGET_ARGS[@]}" ;;
+    *)
+      echo "Could not infer $noun target. Use --root or pnpm --filter <workspace> $verb ..." >&2
+      exit 1
+      ;;
+  esac
+}
+
 # ── Location detection ────────────────────────────────────────────────────────
 # A location is "catalog", "<path/to/package.json>:<depType>", or "unknown".
 

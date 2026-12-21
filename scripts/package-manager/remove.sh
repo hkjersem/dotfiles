@@ -41,6 +41,27 @@ run_default_remove() {
   esac
 }
 
+_target_root() {
+  exec pnpm remove "$@"
+}
+
+# Only a declaration in exactly one package.json is removed without --root.
+_target_for_package() {
+  local pkg="$1" target
+  target="$(resolve_existing_target "$pkg" find_all_declared_locations)"
+  case "$target" in
+    unknown)
+      echo "Could not infer where to remove $pkg from the workspace root. Use --root or pnpm --filter <workspace> remove ..." >&2
+      return 1
+      ;;
+    ambiguous|catalog)
+      echo "Found multiple remove targets for $pkg. Use --root or pnpm --filter <workspace> remove ..." >&2
+      return 1
+      ;;
+  esac
+  echo "$target"
+}
+
 [[ $# -gt 0 && ( "$1" == "--help" || "$1" == "-h" ) ]] && { show_help; exit 0; }
 pm="$(_detect_pm)"
 
@@ -48,126 +69,14 @@ if [[ "$pm" != "pnpm" ]]; then
   run_default_remove "$pm" "$@"
 fi
 
-CURRENT_DIR="$PWD"
-CURRENT_PACKAGE_DIR="$(find_nearest_package_dir || true)"
-_find_pnpm_workspace_root
-cd "$ROOT"
+pnpm_target_setup
+pnpm_target_parse "--ignore-workspace-root-check|--recursive|--offline|--ignore-scripts|--no-optional" "$@"
 
-force_root=false
-explicit_target=false
-unknown_option=false
-declare -a args=() pkg_specs=()
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --root)
-      force_root=true
-      shift
-      ;;
-    --filter|--dir|-F|-C)
-      explicit_target=true
-      [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 1; }
-      args+=("$1" "$2")
-      shift 2
-      ;;
-    --filter=*|--dir=*|--workspace-root|-w|--global|-g)
-      explicit_target=true
-      args+=("$1")
-      shift
-      ;;
-    --help|-h)
-      show_help
-      exit 0
-      ;;
-    --*)
-      case "$1" in
-        --ignore-workspace-root-check|--recursive|--offline|--ignore-scripts|--no-optional)
-          ;;
-        *)
-          unknown_option=true
-          ;;
-      esac
-      args+=("$1")
-      shift
-      ;;
-    -*)
-      args+=("$1")
-      shift
-      ;;
-    *)
-      args+=("$1")
-      pkg_specs+=("$1")
-      shift
-      ;;
-  esac
-done
-
-if [[ ${#pkg_specs[@]} -eq 0 ]]; then
+if [[ ${#TARGET_SPECS[@]} -eq 0 ]]; then
   echo "pmr requires at least one package" >&2
   exit 1
 fi
 
-if $force_root; then
-  exec pnpm remove "${args[@]}"
-fi
-
-if $explicit_target; then
-  cd "$CURRENT_DIR"
-  exec pnpm remove "${args[@]}"
-fi
-
-if [[ -n "$CURRENT_PACKAGE_DIR" && "$CURRENT_PACKAGE_DIR" != "$ROOT" ]]; then
-  exec pnpm --dir "$CURRENT_PACKAGE_DIR" remove "${args[@]}"
-fi
-
-if [[ ! -f "$ROOT/pnpm-workspace.yaml" ]]; then
-  exec pnpm remove "${args[@]}"
-fi
-
-if $unknown_option; then
-  echo "Cannot safely infer a workspace target with the provided options. Use --root or pnpm --filter <workspace> remove ..." >&2
-  exit 1
-fi
-
-resolved_target=""
-
-for spec in "${pkg_specs[@]}"; do
-  pkg="$(pkg_name_from_spec "$spec" || true)"
-  if [[ -z "$pkg" ]]; then
-    echo "Cannot infer a workspace target for '$spec'. Use --root or pnpm --filter <workspace> remove ..." >&2
-    exit 1
-  fi
-
-  target="$(resolve_existing_target "$pkg" find_all_declared_locations)"
-  if [[ "$target" == "unknown" ]]; then
-    echo "Could not infer where to remove $pkg from the workspace root. Use --root or pnpm --filter <workspace> remove ..." >&2
-    exit 1
-  fi
-  if [[ "$target" == "ambiguous" || "$target" == "catalog" ]]; then
-    echo "Found multiple remove targets for $pkg. Use --root or pnpm --filter <workspace> remove ..." >&2
-    exit 1
-  fi
-
-  if [[ -z "$resolved_target" ]]; then
-    resolved_target="$target"
-  elif [[ "$resolved_target" != "$target" ]]; then
-    echo "Packages resolve to different targets. Use --root or pnpm --filter <workspace> remove ..." >&2
-    exit 1
-  fi
-done
-
-case "$resolved_target" in
-  root)
-    exec pnpm remove "${args[@]}"
-    ;;
-  workspace:*)
-    exec pnpm --filter "${resolved_target#workspace:}" remove "${args[@]}"
-    ;;
-  workspace-dir:*)
-    exec pnpm --dir "${resolved_target#workspace-dir:}" remove "${args[@]}"
-    ;;
-  *)
-    echo "Could not infer remove target. Use --root or pnpm --filter <workspace> remove ..." >&2
-    exit 1
-    ;;
-esac
+$TARGET_FORCE_ROOT && _target_root "${TARGET_ARGS[@]}"
+pnpm_target_from_context remove
+pnpm_target_from_packages remove remove

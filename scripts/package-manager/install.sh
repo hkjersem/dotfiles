@@ -37,12 +37,7 @@ pnpm behavior:
 EOF
 }
 
-find_pnpm_root() {
-  _find_pnpm_workspace_root
-  cd "$ROOT"
-}
-
-run_root_add() {
+_target_root() {
   if [[ -f "$ROOT/pnpm-workspace.yaml" ]]; then
     exec pnpm --workspace-root add "$@"
   fi
@@ -64,8 +59,31 @@ _find_location_extra() {
   echo ""
 }
 
-apply_catalog() {
-  pnpm_apply_catalog_version "$1" "$2"
+# Unknown packages go to the root; existing catalog entries change only for an
+# explicit version.
+_target_for_package() {
+  local pkg="$1" spec="$2" target
+  target="$(resolve_existing_target "$pkg")"
+  case "$target" in
+    unknown) target="root" ;;
+    catalog) spec_has_explicit_version "$spec" || target="root" ;;
+    ambiguous)
+      echo "Found multiple install targets for $pkg. Use --root or pnpm --filter <workspace> add ..." >&2
+      return 1
+      ;;
+  esac
+  echo "$target"
+}
+
+_target_catalog() {
+  local spec pkg ver
+  for spec in "${TARGET_SPECS[@]}"; do
+    pkg="$(pkg_name_from_spec "$spec")"
+    ver="$(resolve_registry_version "$spec")"
+    pnpm_apply_catalog_version "$pkg" "$ver"
+    echo "catalog: $pkg -> $ver"
+  done
+  exec pnpm install
 }
 
 run_default_install() {
@@ -87,9 +105,7 @@ if [[ "$pm" != "pnpm" ]]; then
   run_default_install "$pm" "$@"
 fi
 
-CURRENT_DIR="$PWD"
-CURRENT_PACKAGE_DIR="$(find_nearest_package_dir || true)"
-find_pnpm_root
+pnpm_target_setup
 
 if [[ $# -eq 0 ]]; then
   if [[ -n "$CURRENT_PACKAGE_DIR" && "$CURRENT_PACKAGE_DIR" != "$ROOT" ]]; then
@@ -98,129 +114,13 @@ if [[ $# -eq 0 ]]; then
   exec pnpm install
 fi
 
-force_root=false
-explicit_target=false
-unknown_option=false
-declare -a args=() pkg_specs=()
+pnpm_target_parse "--save-prod|--save-dev|--save-optional|--save-peer|--save-exact|--prefer-offline|--offline|--ignore-scripts|--no-optional" "$@"
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --root)
-      force_root=true
-      shift
-      ;;
-    --filter|--dir|-F|-C)
-      explicit_target=true
-      [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 1; }
-      args+=("$1" "$2")
-      shift 2
-      ;;
-    --filter=*|--dir=*|--workspace-root|-w|--global|-g)
-      explicit_target=true
-      args+=("$1")
-      shift
-      ;;
-    --help|-h)
-      show_help
-      exit 0
-      ;;
-    --*)
-      case "$1" in
-        --save-prod|--save-dev|--save-optional|--save-peer|--save-exact|--prefer-offline|--offline|--ignore-scripts|--no-optional)
-          ;;
-        *)
-          unknown_option=true
-          ;;
-      esac
-      args+=("$1")
-      shift
-      ;;
-    -*)
-      args+=("$1")
-      shift
-      ;;
-    *)
-      args+=("$1")
-      pkg_specs+=("$1")
-      shift
-      ;;
-  esac
-done
-
-if $force_root; then
-  [[ ${#args[@]} -gt 0 ]] || exec pnpm install
-  run_root_add "${args[@]}"
+if $TARGET_FORCE_ROOT; then
+  [[ ${#TARGET_ARGS[@]} -gt 0 ]] || exec pnpm install
+  _target_root "${TARGET_ARGS[@]}"
 fi
 
-if $explicit_target; then
-  cd "$CURRENT_DIR"
-  exec pnpm add "${args[@]}"
-fi
-
-if [[ -n "$CURRENT_PACKAGE_DIR" && "$CURRENT_PACKAGE_DIR" != "$ROOT" ]]; then
-  exec pnpm --dir "$CURRENT_PACKAGE_DIR" add "${args[@]}"
-fi
-
-if [[ ! -f "$ROOT/pnpm-workspace.yaml" ]]; then
-  exec pnpm add "${args[@]}"
-fi
-
-if $unknown_option; then
-  echo "Cannot safely infer a workspace target with the provided options. Use --root or pnpm --filter <workspace> add ..." >&2
-  exit 1
-fi
-
-[[ ${#pkg_specs[@]} -gt 0 ]] || exec pnpm add "${args[@]}"
-
-resolved_target=""
-
-for spec in "${pkg_specs[@]}"; do
-  pkg="$(pkg_name_from_spec "$spec" || true)"
-  if [[ -z "$pkg" ]]; then
-    echo "Cannot infer a workspace target for '$spec'. Use --root or pnpm --filter <workspace> add ..." >&2
-    exit 1
-  fi
-
-  explicit_version=false
-  spec_has_explicit_version "$spec" && explicit_version=true
-  target="$(resolve_existing_target "$pkg")"
-  if [[ "$target" == "unknown" || ( "$target" == "catalog" && "$explicit_version" != "true" ) ]]; then
-    target="root"
-  fi
-  if [[ "$target" == "ambiguous" ]]; then
-    echo "Found multiple install targets for $pkg. Use --root or pnpm --filter <workspace> add ..." >&2
-    exit 1
-  fi
-
-  if [[ -z "$resolved_target" ]]; then
-    resolved_target="$target"
-  elif [[ "$resolved_target" != "$target" ]]; then
-    echo "Packages resolve to different targets. Use --root or pnpm --filter <workspace> add ..." >&2
-    exit 1
-  fi
-done
-
-case "$resolved_target" in
-  catalog)
-    for spec in "${pkg_specs[@]}"; do
-      pkg="$(pkg_name_from_spec "$spec")"
-      ver="$(resolve_registry_version "$spec")"
-      apply_catalog "$pkg" "$ver"
-      echo "catalog: $pkg -> $ver"
-    done
-    exec pnpm install
-    ;;
-  root)
-    run_root_add "${args[@]}"
-    ;;
-  workspace:*)
-    exec pnpm --filter "${resolved_target#workspace:}" add "${args[@]}"
-    ;;
-  workspace-dir:*)
-    exec pnpm --dir "${resolved_target#workspace-dir:}" add "${args[@]}"
-    ;;
-  *)
-    echo "Could not infer install target. Use --root or pnpm --filter <workspace> add ..." >&2
-    exit 1
-    ;;
-esac
+pnpm_target_from_context add
+[[ ${#TARGET_SPECS[@]} -gt 0 ]] || exec pnpm add "${TARGET_ARGS[@]}"
+pnpm_target_from_packages add install
