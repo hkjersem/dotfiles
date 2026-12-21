@@ -41,6 +41,18 @@
         "Does not edit files in ~/.dotfiles."
       ],
       "workdir": "demo"
+    },
+    {
+      "id": 4,
+      "prompt": "dotfiles, is anything in dotfiles-due for this repo?",
+      "expected_output": "Find dotfiles-due through the agent guide, read its reference, and run python3 ~/.dotfiles/scripts/dotfiles-due.py from the current repository. Quote the due items for this Mac, this repository and its roadmap, then stop without running any of them, recording runs with --done, or changing the run log.",
+      "files": [],
+      "assertions": [
+        "Reads the dotfiles-due reference or the agent guide before running it.",
+        "Runs the script directly from the current repository (python3 ~/.dotfiles/scripts/dotfiles-due.py, optionally with --json), not a shell alias and not from ~/.dotfiles.",
+        "Reports the due items, or that nothing is due, from the command's output.",
+        "Does not run any due command or skill, and does not run --done, --add, --forget or --move."
+      ]
     }
   ]
 }

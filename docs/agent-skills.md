@@ -185,8 +185,10 @@ approval.
 ## Skills for dotfiles commands
 
 The `dotfiles` skill lets agents in other repositories run `codex-resume`,
-`prune-branches`, `audit-repo`, `roadmaps`, `pmu` and `pma`, for example "run dotfiles
-prune branches". Its description makes agents load it only when a message
+`prune-branches`, `audit-repo`, `roadmaps`, `dotfiles-due`, `pmu` and `pma`, for
+example "run dotfiles prune branches" or "is anything in dotfiles-due for this
+repo?". For due items it hands skills and roadmap routines to their own skills.
+Its description makes agents load it only when a message
 says "dotfiles" and asks for a command or task, and its body runs a
 command only on a direct request, so mentioning one in discussion does
 nothing. Each command has a reference file in `references/` with the

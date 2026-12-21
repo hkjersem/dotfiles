@@ -221,7 +221,7 @@ class DotfilesHelpTests(unittest.TestCase):
         guide = self.run_help("--agent-guide").stdout
         candidates = self.run_help("--agent-guide", "--list").stdout
         names = {line.split(":", 1)[0] for line in candidates.splitlines()}
-        self.assertEqual(names, {"codex-resume", "prune-branches", "audit-repo", "roadmaps", "pmu", "pma"})
+        self.assertEqual(names, {"codex-resume", "prune-branches", "audit-repo", "roadmaps", "dotfiles-due", "pmu", "pma"})
         self.assertIn("Discovery only", guide)
         for name in names:
             info = command_help.command_info(name)

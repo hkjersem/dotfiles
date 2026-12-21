@@ -505,7 +505,7 @@ zpty -d z
             self.assertEqual(flags[command], {"--help", "--list", "--packages", "--agent-guide"})
         self.assertEqual(
             self.complete(["dotfiles-help"], " --agent-guide ")["dotfiles-help"],
-            {"codex-resume", "prune-branches", "audit-repo", "roadmaps", "pmu", "pma"},
+            {"codex-resume", "prune-branches", "audit-repo", "roadmaps", "dotfiles-due", "pmu", "pma"},
         )
 
     def test_cheat_sheet_completes_git_aliases_and_shell_shortcuts(self):
