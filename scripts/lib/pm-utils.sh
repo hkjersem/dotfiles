@@ -35,6 +35,25 @@ parse_duration_minutes() {
   esac
 }
 
+# Convert a configured release-age value to minutes.
+# Usage: release_age_minutes <value> <unit>
+#   unit: the key's native unit, "days" (npm), "minutes" (pnpm) or "seconds" (bun,
+#   which also accepts "3 days" and similar). Quotes and "# comments" are ignored.
+# Prints minutes, or nothing if the value is not valid for that unit.
+release_age_minutes() {
+  local value number suffix
+  value=$(printf '%s\n' "$1" | sed "s/[[:space:]]*#.*//; s/[\"']//g; s/^[[:space:]]*//; s/[[:space:]]*$//")
+  [[ "$value" =~ ^([0-9]{1,9})([[:space:]]+[[:alpha:]]+)?$ ]] || return 0
+  number=$((10#${BASH_REMATCH[1]}))
+  suffix="${BASH_REMATCH[2]:-}"
+  case "$2" in
+    seconds) parse_duration_minutes "${number}${suffix}" ;;
+    days)    [[ -z "$suffix" ]] && echo $(( number * 1440 )) ;;
+    minutes) [[ -z "$suffix" ]] && echo "$number" ;;
+  esac
+  return 0
+}
+
 # Extract the raw minimumReleaseAge value from bunfig.toml [install] section.
 # Usage: read_bunfig_mra <file>
 # Prints the raw value (e.g. 259200, or "3 days") or nothing if not set.
@@ -46,20 +65,15 @@ read_bunfig_mra() {
 
 # Read release-age from an .npmrc file and populate cooldown globals.
 # Usage: read_npmrc_release_age <file> <unit> [key_re]
-#   unit:   "days" (converts value × 1440 to minutes) or "minutes" (uses value as-is)
+#   unit:   the key's native unit, as for release_age_minutes
 #   key_re: ERE alternation of accepted key names (default: both npm key variants)
 # Modifies globals: COOLDOWN_MINUTES, COOLDOWN_SOURCE, CONFIG_RELEASE_AGE
 read_npmrc_release_age() {
   local file="$1" unit="${2:-days}" key_re="${3:-minimum-release-age|min-release-age}"
-  local raw mins
-  raw=$(grep -E "^(${key_re})[[:space:]]*=" "$file" \
-        | grep -oE '[0-9]+' | head -1 || true)
-  [[ -z "$raw" ]] && return
-  if [[ "$unit" == "days" ]]; then
-    mins=$(( raw * 1440 ))
-  else
-    mins="$raw"
-  fi
+  local mins
+  mins=$(grep -E "^(${key_re})[[:space:]]*=" "$file" | head -1 | sed 's/^[^=]*=//' || true)
+  mins=$(release_age_minutes "$mins" "$unit")
+  [[ -z "$mins" ]] && return
   [[ -z "$CONFIG_RELEASE_AGE" ]] && CONFIG_RELEASE_AGE="$mins"
   if [[ -z "$COOLDOWN_MINUTES" ]]; then
     COOLDOWN_MINUTES="$mins"

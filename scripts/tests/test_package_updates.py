@@ -40,6 +40,22 @@ class DurationArgumentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "0|--cooldown flag")
 
+    def test_release_age_values_must_match_the_key_unit(self):
+        script = ('source "$1/scripts/lib/pm-utils.sh"; '
+                  'printf "%s" "$(release_age_minutes "$2" "$3")"')
+        for value, unit, expected in (
+            ("3", "days", "4320"), ("4320", "minutes", "4320"),
+            ("259200", "seconds", "4320"), ("'3 days'", "seconds", "4320"),
+            ("3  # comment", "days", "4320"), ("007", "minutes", "7"),
+            ("3 days", "minutes", ""), ("3 days", "days", ""),
+            ("3d", "days", ""), ("-1", "minutes", ""), ("", "minutes", ""),
+        ):
+            with self.subTest(value=value, unit=unit):
+                result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), value, unit],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+
 
 MOCK_TOOL = r'''
 import json
@@ -73,6 +89,8 @@ elif tool == "npm" and len(args) >= 3 and args[0] == "view":
         print(json.dumps(value) if "--json" in args else value)
 elif tool == "pnpm" and args == ["--version"]:
     print(fixture.get("pnpm_version", "12.14.0"))
+elif tool == "pnpm" and args[:2] == ["config", "get"]:
+    print(fixture.get("pnpm_global_config", {}).get(args[2], "undefined"))
 elif tool == "pnpm" and args and args[0] == "update":
     pass
 elif args == ["install"]:
@@ -332,6 +350,20 @@ class PackageUpdateTests(unittest.TestCase):
         self.assert_success(result)
         self.assertEqual(self.dependencies(), {"@scope/excluded": "^1.2.0"})
         self.assertFalse(any("time" in args for _, args in self.calls("npm")))
+
+    def test_pnpm_falls_back_to_global_cooldown(self):
+        self.package("recent", ages={"1.0.0": 20000, "1.2.0": 10})
+        self.manifest("pnpm", {"recent": "^1.0.0"})
+        self.fixture["pnpm_global_config"] = {"minimumReleaseAge": "4320"}
+        result = self.invoke("--yes")
+        self.assert_success(result)
+        self.assertIn("pnpm global config", result.stdout)
+        self.assertEqual(self.dependencies(), {"recent": "^1.0.0"})
+
+        (self.project / "pnpm-workspace.yaml").write_text("minimumReleaseAge: 5\n")
+        result = self.invoke("--yes")
+        self.assert_success(result)
+        self.assertEqual(self.dependencies(), {"recent": "^1.2.0"})
 
     def test_major_only_plan_and_explicit_major_opt_in(self):
         self.package("pkg", latest="2.0.0")

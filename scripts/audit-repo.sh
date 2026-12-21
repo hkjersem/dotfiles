@@ -721,18 +721,8 @@ fi
 #                        npm uses "min-release-age" in .npmrc (days),
 #                        bun uses "minimumReleaseAge" in bunfig.toml (seconds integer).
 report_cooldown() {
-  local value="$1" source="$2" unit="$3" mins="" number suffix
-  value=$(printf '%s\n' "$value" | sed "s/[[:space:]]*#.*//; s/[\"']//g; s/^[[:space:]]*//; s/[[:space:]]*$//")
-  if [[ "$value" =~ ^([0-9]{1,9})([[:space:]]+[[:alpha:]]+)?$ ]]; then
-    number="${BASH_REMATCH[1]}"
-    suffix="${BASH_REMATCH[2]:-}"
-    number=$((10#$number))
-    case "$unit" in
-      seconds) mins=$(parse_duration_minutes "${number}${suffix}") ;;
-      days) [[ -z "$suffix" ]] && mins=$((number * 1440)) ;;
-      minutes) [[ -z "$suffix" ]] && mins="$number" ;;
-    esac
-  fi
+  local value="$1" source="$2" unit="$3" mins
+  mins=$(release_age_minutes "$value" "$unit")
   if [[ -z "$mins" ]]; then
     warn "Unrecognized release-age cooldown '$value' in $source"
   elif [[ "$mins" -eq 0 ]]; then

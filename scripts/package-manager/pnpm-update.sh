@@ -39,18 +39,18 @@ CONFIG_RELEASE_AGE=""
 _find_root "pnpm-lock.yaml"
 cd "$ROOT"
 
-# ── Cooldown config: pnpm-workspace.yaml (minutes) > .npmrc (minutes) ────────
+# ── Cooldown config: pnpm-workspace.yaml > .npmrc > pnpm global (minutes) ─────
 if [[ -f "$ROOT/pnpm-workspace.yaml" ]]; then
-  if [[ -z "$COOLDOWN_MINUTES" ]]; then
-    pws_age=$(grep -E '^minimumReleaseAge[[:space:]]*:' "$ROOT/pnpm-workspace.yaml" \
-              | grep -oE '[0-9]+' | head -1 || true)
-    if [[ -n "$pws_age" ]]; then
+  pws_age=$(grep -E '^minimumReleaseAge[[:space:]]*:' "$ROOT/pnpm-workspace.yaml" \
+            | head -1 | sed 's/^[^:]*://' || true)
+  pws_age=$(release_age_minutes "$pws_age" minutes)
+  if [[ -n "$pws_age" ]]; then
+    [[ -z "$CONFIG_RELEASE_AGE" ]] && CONFIG_RELEASE_AGE="$pws_age"
+    if [[ -z "$COOLDOWN_MINUTES" ]]; then
       COOLDOWN_MINUTES="$pws_age"
       COOLDOWN_SOURCE="pnpm-workspace.yaml"
     fi
   fi
-  [[ -z "$CONFIG_RELEASE_AGE" ]] && CONFIG_RELEASE_AGE=$(grep -E '^minimumReleaseAge[[:space:]]*:' \
-    "$ROOT/pnpm-workspace.yaml" | grep -oE '[0-9]+' | head -1 || true)
   if [[ -z "$CLI_COOLDOWN" ]]; then
     while IFS= read -r _line; do
       _val=$(_yaml_strip "$_line")
@@ -63,6 +63,19 @@ fi
 if [[ -f "$ROOT/.npmrc" ]]; then
   read_npmrc_release_age "$ROOT/.npmrc" minutes minimum-release-age
   [[ -z "$CLI_COOLDOWN" ]] && read_npmrc_exclude "$ROOT/.npmrc" minimum-release-age-exclude
+fi
+
+# pnpm applies its global minimumReleaseAge (set by ensure-pm-config.sh) when
+# the project sets none, so the plan must use it too.
+if [[ -z "$CONFIG_RELEASE_AGE" ]]; then
+  global_age=$(pnpm config get minimumReleaseAge --global 2>/dev/null || true)
+  if [[ "$global_age" =~ ^[0-9]+$ ]]; then
+    CONFIG_RELEASE_AGE="$global_age"
+    if [[ -z "$COOLDOWN_MINUTES" ]]; then
+      COOLDOWN_MINUTES="$global_age"
+      COOLDOWN_SOURCE="pnpm global config"
+    fi
+  fi
 fi
 
 # ── pnpm hooks ────────────────────────────────────────────────────────────────

@@ -47,7 +47,7 @@ for _bunfig in "$ROOT/bunfig.toml" "$HOME/.bunfig.toml"; do
   [[ -f "$_bunfig" ]] || continue
   _bun_age_str=$(read_bunfig_mra "$_bunfig")
   if [[ -n "$_bun_age_str" ]]; then
-    _bun_age_mins=$(parse_duration_minutes "$_bun_age_str")
+    _bun_age_mins=$(release_age_minutes "$_bun_age_str" seconds)
     if [[ -n "$_bun_age_mins" ]]; then
       [[ -z "$CONFIG_RELEASE_AGE" ]] && CONFIG_RELEASE_AGE="$_bun_age_mins"
       if [[ -z "$COOLDOWN_MINUTES" ]]; then

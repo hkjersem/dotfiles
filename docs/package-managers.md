@@ -21,8 +21,9 @@ need a newer pnpm say so.
 
 ## Updates and audits
 
-`pmu` respects configured release-age cooldowns. `--cooldown AGE` overrides
-them using `m`, `h`, `d`, `w`, combinable largest first (e.g. `--cooldown 3d`
+`pmu` respects configured release-age cooldowns: the project's first, then the
+user's (`~/.npmrc`, `~/.bunfig.toml`, or pnpm's global `minimumReleaseAge`).
+`--cooldown AGE` overrides them using `m`, `h`, `d`, `w`, combinable largest first (e.g. `--cooldown 3d`
 or `--cooldown 1d12h`), including
 `--cooldown 0` to disable the cooldown (`0d` also works). Other bare integers
 are not accepted.
