@@ -492,7 +492,13 @@ class CodexResumeTests(unittest.TestCase):
     def test_chat_titles_set_since_the_app_started_are_used(self):
         home = self.with_chats()
         # The app's catalogue shows a title set through the app server only after a restart.
-        connection = sqlite3.connect(home / codex_resume.CHAT_NAMES)
+        connection = sqlite3.connect(home / "state_5.sqlite")
+        connection.execute("CREATE TABLE threads (id TEXT, name TEXT)")
+        connection.execute("INSERT INTO threads VALUES ('01a1-mine', 'Outdated name')")
+        connection.commit()
+        connection.close()
+        # Codex moves to a new state_<N> database when its schema changes; the newest one is current.
+        connection = sqlite3.connect(home / "state_12.sqlite")
         connection.execute("CREATE TABLE threads (id TEXT, name TEXT)")
         connection.executemany("INSERT INTO threads VALUES (?, ?)",
                                [("01a1-mine", "!Find current project status"), ("01a2-new", "")])
@@ -504,7 +510,7 @@ class CodexResumeTests(unittest.TestCase):
     def test_chats_the_catalogue_has_not_caught_up_with_are_listed(self):
         home = self.with_chats()
         # A chat whose first turn a usage limit stopped is in the sidebar but never reaches the catalogue.
-        connection = sqlite3.connect(home / codex_resume.CHAT_NAMES)
+        connection = sqlite3.connect(home / "state_5.sqlite")
         connection.execute(
             "CREATE TABLE threads (id TEXT, name TEXT, title TEXT, cwd TEXT, archived INTEGER, source TEXT, "
             "thread_source TEXT, first_user_message TEXT, recency_at INTEGER, updated_at INTEGER)")

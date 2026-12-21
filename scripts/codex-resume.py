@@ -186,7 +186,6 @@ MIN_RESET_CHECK_MINUTES = 5
 LATE_SECONDS = 120
 CODEX_HOME = Path.home() / ".codex"
 CHAT_CATALOG = "sqlite/codex-dev.db"
-CHAT_NAMES = "state_5.sqlite"
 LIST_LIMIT = 20
 LIMIT_NAMES = {300: "5-hour", 10080: "weekly"}
 FIVE_HOUR_MINUTES = 300
@@ -297,7 +296,9 @@ def uncatalogued_chats():
           AND COALESCE(thread_source, '') NOT IN ('subagent', 'guardian_review')
           AND (COALESCE(name, '') <> '' OR COALESCE(first_user_message, '') <> '')
     """
-    path = CODEX_HOME / CHAT_NAMES
+    path = thread_database()
+    if path is None:
+        return []
     try:
         connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
@@ -308,10 +309,18 @@ def uncatalogued_chats():
         return []
 
 
+def thread_database():
+    """Codex's thread records, in the newest state_<N>.sqlite, as clean-agents reads them; None if missing."""
+    found = [path for path in CODEX_HOME.glob("state_*.sqlite") if re.fullmatch(r"state_\d+\.sqlite", path.name)]
+    return max(found, key=lambda path: int(path.stem.split("_")[1]), default=None)
+
+
 def chat_names():
     """Chat titles as last set, in the app or through the app server. The app's catalogue shows a title set
     through the app server only after the app restarts; without this record, the catalogue's titles are used."""
-    path = CODEX_HOME / CHAT_NAMES
+    path = thread_database()
+    if path is None:
+        return {}
     try:
         connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
