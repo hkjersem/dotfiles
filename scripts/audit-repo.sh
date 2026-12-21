@@ -13,6 +13,7 @@
 #   --skip-security  Skip package manager security audit
 #   --no-package-manager  Skip package managers and Node execution
 #   --offline        No network access: --no-package-manager and no CI results
+#   --workspaces     Report allocated sizes and assessments of registered worktrees
 #   -h, --help       Show this help
 
 set -uo pipefail

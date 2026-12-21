@@ -82,7 +82,8 @@ removes whole repositories or worktrees with local changes.
 
 First, move `copy-clean` to Python: a shared library (for example
 `scripts/lib/clean_copy.py`) owns destination resolution, the copy that skips
-`scripts/lib/clean-targets.sh` targets, and ZIP creation (`ditto -c -k
+targets in `scripts/lib/clean-targets.txt` (read through
+`filesystem.clean_targets()`), and ZIP creation (`ditto -c -k
 --keepParent`). `copy-clean` keeps its interface, and
 `scripts/tests/test_clean_tools.py` passes unchanged as the safety net. Update
 the structure table in `docs/structure.md` and the help registry accordingly. Retire then
@@ -100,7 +101,7 @@ uses the same library, so the two cannot drift apart.
    cannot carry the stash list); staged, unstaged and untracked changes saved
    as temporary commits in the bundle, so binary files survive and staged and
    unstaged stay apart; ignored local files such as `.env`, skipping
-   regenerable targets from `scripts/lib/clean-targets.sh`. A repository
+   regenerable targets from `scripts/lib/clean-targets.txt`. A repository
    without a remote is bundled in full. The archive records the remote URL,
    branch upstreams and the original path. Temporary refs are removed again
    if the retire is cancelled or fails.

@@ -387,10 +387,16 @@ Create a link to an existing folder with `symlink <source> <link>`, for example
 `symlink ~/Developer/my-project ~/Desktop/my-project`. The target is absolute,
 and an existing destination is never replaced.
 
+`nosync <folder>` marks folders so iCloud Drive does not sync them (default
+`node_modules` and `.git`); `nosync -r --inspect` reports the marks below the
+current folder, and `--gitignore` or `--clean-targets` finds folders to mark.
+
 ## Clean and copy projects
 
 `wipe-clean` removes generated project artifacts after a preview and confirmation.
 `copy-clean` copies or ZIPs a project without those artifacts.
+`wipe <name>` deletes nested files or folders with that name at once, without
+a preview or confirmation; it skips `node_modules` and `.git`.
 
 ```sh
 wipe-clean --dry-run --sort size

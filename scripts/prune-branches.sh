@@ -4,7 +4,7 @@
 # or, in repositories without a remote, that are merged into the local default
 # branch, together with their clean linked worktrees, after confirmation.
 #
-# Usage: prune-branches [--dry-run | --yes] [--include-merged] [--no-fetch] [--depth N] [path]
+# Usage: prune-branches [options] [path]  (see --help)
 
 set -uo pipefail
 
