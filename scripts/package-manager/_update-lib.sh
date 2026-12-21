@@ -412,22 +412,6 @@ pkg_name_from_spec() {
   echo "$name"
 }
 
-find_all_declared_locations() {
-  local pkg="$1"
-  local pkgjsons=()
-  while IFS= read -r _pj; do pkgjsons+=("$_pj"); done < <(_collect_workspace_pkgjsons)
-
-  local found=0 pkgjson deptype val
-  for pkgjson in "${pkgjsons[@]}"; do
-    for deptype in dependencies devDependencies peerDependencies optionalDependencies; do
-      val=$(jq -r ".${deptype}[\"${pkg}\"] // empty" "$pkgjson" 2>/dev/null) || continue
-      [[ -z "$val" ]] && continue
-      echo "$pkgjson:$deptype"; found=1
-    done
-  done
-  [[ $found -eq 0 ]] && echo "unknown"
-}
-
 location_to_target() {
   local loc="$1"
   if [[ "$loc" == "catalog" || "$loc" == "unknown" ]]; then
@@ -496,58 +480,61 @@ join_lines() {
 }
 
 # ── Location detection ────────────────────────────────────────────────────────
-# Returns "catalog", "<path/to/package.json>:<depType>", or "unknown".
-# Calls _find_location_extra first (package-manager-specific hook, e.g. catalog in pnpm).
-find_location() {
-  local pkg="$1"
+# A location is "catalog", "<path/to/package.json>:<depType>", or "unknown".
 
-  local extra; extra=$(_find_location_extra "$pkg")
+# Prints "<package.json>:<depType><TAB><spec>" for each non-empty declaration of
+# a package, root package.json first, then workspace members.
+_declarations() {
+  local pkg="$1" pkgjson
+  while IFS= read -r pkgjson; do
+    jq -r --arg pkg "$pkg" --arg file "$pkgjson" '
+      . as $manifest
+      | ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies") as $type
+      | ($manifest[$type] | if type == "object" then .[$pkg] else empty end) // empty
+      | select(. != "")
+      | "\($file):\($type)\t\(.)"' "$pkgjson" 2>/dev/null || true
+  done < <(_collect_workspace_pkgjsons)
+}
+
+# Open ranges such as ">=1" or "*" are not pins; they are used only as a fallback.
+_is_open_range() { [[ "$1" =~ ^">" || "$1" == "*" ]]; }
+
+# The first location that pins a package. Calls _find_location_extra first
+# (package-manager-specific hook, e.g. catalog in pnpm).
+find_location() {
+  local pkg="$1" extra loc spec fallback=""
+
+  extra=$(_find_location_extra "$pkg")
   [[ -n "$extra" ]] && echo "$extra" && return
 
-  local pkgjsons=()
-  while IFS= read -r _pj; do pkgjsons+=("$_pj"); done < <(_collect_workspace_pkgjsons)
-
-  local fallback="" pkgjson deptype val
-  for pkgjson in "${pkgjsons[@]}"; do
-    for deptype in dependencies devDependencies peerDependencies optionalDependencies; do
-      val=$(jq -r ".${deptype}[\"${pkg}\"] // empty" "$pkgjson" 2>/dev/null) || continue
-      [[ -z "$val" ]] && continue
-      [[ "$val" == catalog* ]] && echo "catalog" && return
-      if [[ "$val" =~ ^">" || "$val" == "*" ]]; then
-        [[ -z "$fallback" ]] && fallback="$pkgjson:$deptype"
-        continue
-      fi
-      echo "$pkgjson:$deptype"; return
-    done
-  done
-  [[ -n "$fallback" ]] && echo "$fallback" || echo "unknown"
+  while IFS=$'\t' read -r loc spec; do
+    [[ "$spec" == catalog* ]] && echo "catalog" && return
+    if _is_open_range "$spec"; then
+      [[ -z "$fallback" ]] && fallback="$loc"
+      continue
+    fi
+    echo "$loc"; return
+  done < <(_declarations "$pkg")
+  echo "${fallback:-unknown}"
 }
 
 # Returns all locations (one per line) where a package is pinned to a concrete version.
 # Used by write-back to update every workspace member that pins the package.
 find_all_locations() {
-  local pkg="$1"
+  local pkg="$1" extra loc spec found=0 fallback=""
 
-  local extra; extra=$(_find_location_extra "$pkg")
+  extra=$(_find_location_extra "$pkg")
   [[ -n "$extra" ]] && echo "$extra" && return
 
-  local pkgjsons=()
-  while IFS= read -r _pj; do pkgjsons+=("$_pj"); done < <(_collect_workspace_pkgjsons)
-
-  local found=0 fallback="" pkgjson deptype val
-  for pkgjson in "${pkgjsons[@]}"; do
-    for deptype in dependencies devDependencies peerDependencies optionalDependencies; do
-      val=$(jq -r ".${deptype}[\"${pkg}\"] // empty" "$pkgjson" 2>/dev/null) || continue
-      [[ -z "$val" ]] && continue
-      [[ "$val" == catalog* ]] && echo "catalog" && return
-      if [[ "$val" =~ ^">" || "$val" == "*" ]]; then
-        [[ -z "$fallback" ]] && fallback="$pkgjson:$deptype"
-        continue
-      fi
-      echo "$pkgjson:$deptype"; found=1
-    done
-  done
-  [[ $found -eq 0 ]] && { [[ -n "$fallback" ]] && echo "$fallback" || echo "unknown"; }
+  while IFS=$'\t' read -r loc spec; do
+    [[ "$spec" == catalog* ]] && echo "catalog" && return
+    if _is_open_range "$spec"; then
+      [[ -z "$fallback" ]] && fallback="$loc"
+      continue
+    fi
+    echo "$loc"; found=1
+  done < <(_declarations "$pkg")
+  [[ $found -eq 0 ]] && echo "${fallback:-unknown}"
   return 0
 }
 
@@ -555,10 +542,9 @@ find_all_locations() {
 # Unlike find_all_locations, this includes catalog and direct pins together so
 # pmu can keep mixed catalog/direct declarations in sync.
 find_all_update_locations() {
-  local pkg="$1"
-  local found=0
+  local pkg="$1" extra loc spec found=0 fallback=""
 
-  local extra; extra=$(_find_location_extra "$pkg")
+  extra=$(_find_location_extra "$pkg")
   if [[ -n "$extra" ]]; then
     echo "$extra"
     found=1
@@ -570,25 +556,27 @@ find_all_update_locations() {
     found=1
   done < <(_find_additional_update_locations "$pkg")
 
-  local pkgjsons=()
-  while IFS= read -r _pj; do pkgjsons+=("$_pj"); done < <(_collect_workspace_pkgjsons)
+  while IFS=$'\t' read -r loc spec; do
+    [[ "$spec" == catalog* ]] && continue
+    if _is_open_range "$spec"; then
+      [[ -z "$fallback" ]] && fallback="$loc"
+      continue
+    fi
+    echo "$loc"
+    found=1
+  done < <(_declarations "$pkg")
 
-  local fallback="" pkgjson deptype val
-  for pkgjson in "${pkgjsons[@]}"; do
-    for deptype in dependencies devDependencies peerDependencies optionalDependencies; do
-      val=$(jq -r ".${deptype}[\"${pkg}\"] // empty" "$pkgjson" 2>/dev/null) || continue
-      [[ -z "$val" ]] && continue
-      [[ "$val" == catalog* ]] && continue
-      if [[ "$val" =~ ^">" || "$val" == "*" ]]; then
-        [[ -z "$fallback" ]] && fallback="$pkgjson:$deptype"
-        continue
-      fi
-      echo "$pkgjson:$deptype"
-      found=1
-    done
-  done
+  [[ $found -eq 0 ]] && echo "${fallback:-unknown}"
+  return 0
+}
 
-  [[ $found -eq 0 ]] && { [[ -n "$fallback" ]] && echo "$fallback" || echo "unknown"; }
+# Every package.json section that declares a package, whatever its spec.
+find_all_declared_locations() {
+  local pkg="$1" loc spec found=0
+  while IFS=$'\t' read -r loc spec; do
+    echo "$loc"; found=1
+  done < <(_declarations "$pkg")
+  [[ $found -eq 0 ]] && echo "unknown"
   return 0
 }
 

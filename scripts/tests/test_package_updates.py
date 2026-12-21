@@ -57,6 +57,44 @@ class DurationArgumentTests(unittest.TestCase):
                 self.assertEqual(result.stdout, expected)
 
 
+class LocationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="locations-test-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def write(self, relative, manifest):
+        path = self.root / relative / "package.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(manifest))
+
+    def lib(self, command, cwd=None):
+        script = 'source "$1/scripts/package-manager/_update-lib.sh"; ROOT="$2"; ' + command
+        result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), str(self.root)],
+                                cwd=cwd or self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_pins_win_over_open_ranges_which_are_only_a_fallback(self):
+        self.write(".", {"workspaces": ["packages/*"], "devDependencies": {"pkg": ">=1", "loose": ">=2"}})
+        self.write("packages/a", {"dependencies": {"pkg": "1.2.3"}})
+        self.write("packages/b", {"dependencies": {"pkg": "2.0.0"}})
+        self.write("packages/c", {"peerDependencies": {"pkg": "*", "empty": ""}})
+        root, a, b, c = (str(self.root) + "/" + p + "package.json"
+                         for p in ("", "packages/a/", "packages/b/", "packages/c/"))
+
+        self.assertEqual(self.lib("find_location pkg"), [a + ":dependencies"])
+        self.assertEqual(self.lib("find_all_locations pkg"), [a + ":dependencies", b + ":dependencies"])
+        self.assertEqual(self.lib("find_all_update_locations pkg"), [a + ":dependencies", b + ":dependencies"])
+        self.assertEqual(self.lib("find_all_declared_locations pkg"),
+                         [root + ":devDependencies", a + ":dependencies", b + ":dependencies", c + ":peerDependencies"])
+        for finder in ("find_location", "find_all_locations", "find_all_update_locations"):
+            with self.subTest(finder=finder):
+                self.assertEqual(self.lib(finder + " loose"), [root + ":devDependencies"])
+                self.assertEqual(self.lib(finder + " missing"), ["unknown"])
+        self.assertEqual(self.lib("find_all_declared_locations empty"), ["unknown"])
+
+
 MOCK_TOOL = r'''
 import json
 import os
