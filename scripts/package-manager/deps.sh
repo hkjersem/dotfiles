@@ -37,14 +37,7 @@ manifests=()
 
 if [[ $scope == update ]]; then
   # Matches the root each pmu wrapper settles on.
-  case "$pm" in
-    pnpm) _find_root "pnpm-lock.yaml" ;;
-    npm)  _find_root "package-lock.json" ;;
-    bun)
-      _find_root "bun.lockb"
-      [[ -f "$ROOT/bun.lockb" || -f "$ROOT/bun.lock" ]] || _find_root "bun.lock"
-      ;;
-  esac
+  _find_pm_root "$pm"
   while IFS= read -r manifest; do manifests+=("$manifest"); done < <(_collect_workspace_pkgjsons)
 else
   # Matches remove.sh: npm and bun remove from the nearest package; pnpm from the

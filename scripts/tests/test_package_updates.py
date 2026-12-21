@@ -94,6 +94,13 @@ class LocationTests(unittest.TestCase):
                 self.assertEqual(self.lib(finder + " missing"), ["unknown"])
         self.assertEqual(self.lib("find_all_declared_locations empty"), ["unknown"])
 
+    def test_bun_root_is_found_by_its_text_lockfile(self):
+        self.write(".", {"name": "fixture"})
+        (self.root / "bun.lock").write_text("{}\n")
+        nested = self.root / "src" / "deep"
+        nested.mkdir(parents=True)
+        self.assertEqual(self.lib('_find_pm_root bun; echo "$ROOT"', cwd=nested), [str(self.root)])
+
 
 MOCK_TOOL = r'''
 import json

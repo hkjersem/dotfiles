@@ -42,16 +42,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 pm="$(_detect_pm)"
-case "$pm" in
-  pnpm) _find_root "pnpm-lock.yaml" ;;
-  npm)  _find_root "package-lock.json" ;;
-  bun)
-    _find_root "bun.lockb"
-    if [[ ! -f "$ROOT/bun.lockb" && ! -f "$ROOT/bun.lock" ]]; then
-      _find_root "bun.lock"
-    fi
-    ;;
-esac
+_find_pm_root "$pm"
 cd "$ROOT"
 
 $DRY_RUN && out_dry_run

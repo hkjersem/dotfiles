@@ -38,7 +38,7 @@ COOLDOWN_EXCLUDE=()
 # shellcheck disable=SC2034  # read by _update-lib.sh
 CONFIG_RELEASE_AGE=""
 
-_find_root "package-lock.json"
+_find_pm_root npm
 cd "$ROOT"
 
 # ── Cooldown config: project .npmrc → global ~/.npmrc (days → minutes) ─────────

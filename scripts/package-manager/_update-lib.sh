@@ -99,23 +99,32 @@ EOF
 }
 
 # ── Root finder ───────────────────────────────────────────────────────────────
-# Walk up from $PWD; check packageManager field first, then lockfile.
-# Sets $ROOT without changing the working directory.
+# Walk up from $PWD to the nearest folder with a packageManager field or one of
+# the given marker files. Sets $ROOT without changing the working directory.
 _find_root() {
-  local lockfile="$1"
   ROOT="$PWD"
-  local _d="$PWD"
+  local _d="$PWD" _pm_field _marker
   while [[ "$_d" != "/" ]]; do
     if [[ -f "$_d/package.json" ]]; then
-      local _pm_field
       _pm_field=$(jq -r '.packageManager // empty' "$_d/package.json" 2>/dev/null | cut -d@ -f1 || true)
       if [[ -n "$_pm_field" ]]; then ROOT="$_d"; break; fi
     fi
-    if [[ -f "$_d/$lockfile" ]]; then ROOT="$_d"; break; fi
-    if [[ "$lockfile" == "pnpm-lock.yaml" && -f "$_d/pnpm-workspace.yaml" ]]; then ROOT="$_d"; break; fi
+    for _marker in "$@"; do
+      [[ -f "$_d/$_marker" ]] && { ROOT="$_d"; break 2; }
+    done
     _d="$(dirname "$_d")"
   done
   [[ -f "$ROOT/package.json" ]] || { echo -e "${RED}No package.json found in $ROOT${RESET}" >&2; exit 1; }
+}
+
+# The project root as package manager PM sees it: its lockfile, or for pnpm a
+# fresh workspace without one. Bun 1.2+ writes the text bun.lock.
+_find_pm_root() {
+  case "$1" in
+    pnpm) _find_root pnpm-lock.yaml pnpm-workspace.yaml ;;
+    npm)  _find_root package-lock.json ;;
+    bun)  _find_root bun.lockb bun.lock ;;
+  esac
 }
 
 # Members may have their own packageManager field or lockfile.
@@ -129,7 +138,7 @@ _find_pnpm_workspace_root() {
     fi
     d="$(dirname "$d")"
   done
-  _find_root "pnpm-lock.yaml"
+  _find_pm_root pnpm
 }
 
 # ── YAML helper ───────────────────────────────────────────────────────────────

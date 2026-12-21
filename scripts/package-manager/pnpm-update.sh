@@ -36,7 +36,7 @@ COOLDOWN_SOURCE="${COOLDOWN_SOURCE:-}"
 COOLDOWN_EXCLUDE=()
 CONFIG_RELEASE_AGE=""
 
-_find_root "pnpm-lock.yaml"
+_find_pm_root pnpm
 cd "$ROOT"
 
 # ── Cooldown config: pnpm-workspace.yaml > .npmrc > pnpm global (minutes) ─────
