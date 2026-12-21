@@ -145,12 +145,6 @@ else
     ok "dotbot submodule"
 fi
 
-# Orphaned dotfiles — removed from repo but may still exist on disk
-ORPHANS=(.vimrc .eslintrc .sass-lint.yml .scss-lint.yml .ackrc)
-for f in "${ORPHANS[@]}"; do
-    [ -e "$HOME/$f" ] && warn "Orphaned: ~/$f (removed from repo, safe to delete)"
-done
-
 section_end
 
 # ──────────────────────────────────────────────────────
@@ -416,16 +410,6 @@ if [ "${#ZDUMP_EXTRAS[@]}" -gt 0 ]; then
     done
 else
     ok "No duplicate zcompdump files"
-fi
-
-# NVM directory — orphan now that fnm is in use
-if [ -d "$HOME/.nvm" ]; then
-    # shellcheck disable=SC2088  # display text
-    if command -v fnm &>/dev/null; then
-        warn "~/.nvm/ exists but fnm is active — safe to remove: rm -rf ~/.nvm"
-    else
-        warn "~/.nvm/ exists (consider migrating to fnm)"
-    fi
 fi
 
 # Untracked dotfiles — scan ~ for hidden files/dirs not managed by dotbot
