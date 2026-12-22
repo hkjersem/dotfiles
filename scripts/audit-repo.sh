@@ -1013,8 +1013,8 @@ else
   fi
 
   # Agent instructions. Claude Code advises under 200 lines per instruction file
-  # and reads AGENTS.md only where no CLAUDE.md exists; Codex stops adding
-  # AGENTS.md files from the root down once they reach 32 KiB. The agent-ecosystem
+  # and by default reads AGENTS.md only where no CLAUDE.md exists; Codex stops
+  # adding AGENTS.md files from the root down once they reach 32 KiB by default. The agent-ecosystem
   # review routine keeps these limits current.
   INSTRUCTION_MAX_LINES=200
   CODEX_MAX_BYTES=32768
@@ -1081,7 +1081,7 @@ else
   # Codex reads one file per folder, AGENTS.override.md before AGENTS.md, from the root down.
   while IFS=$'\t' read -r dir total; do
     where="from the root down to $dir"; [[ "$dir" == . ]] && where="at the root"
-    warn "Codex reads at most 32 KiB of AGENTS.md files; those $where total $((total / 1024)) KiB, so it drops the rest"
+    warn "Codex reads at most 32 KiB of AGENTS.md files by default; those $where total $((total / 1024)) KiB, so it drops the rest"
     AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
   done < <(awk -F'\t' -v max="$CODEX_MAX_BYTES" '
     $2 == "override" || !($1 in bytes) { bytes[$1] = $3 }
@@ -1111,7 +1111,7 @@ else
   fi
   if ! $HAS_AGENTS; then
     if [[ -n "$AGENT_SIGN" ]]; then
-      warn "No AGENTS.md at the root, though $(printf '%q' "$AGENT_SIGN") shows agents work here; Codex reads only AGENTS.md, and Claude Code and Copilot read it too"
+      warn "No AGENTS.md at the root, though $(printf '%q' "$AGENT_SIGN") shows agents work here; Codex reads AGENTS.md, not CLAUDE.md, and Copilot reads it too"
       AGENT_FINDINGS=$((AGENT_FINDINGS + 1))
     else
       info "No agent instructions (AGENTS.md); add one if coding agents work in this repository"

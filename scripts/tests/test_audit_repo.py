@@ -770,7 +770,7 @@ class AuditRepoTests(unittest.TestCase):
 
         (self.project / "AGENTS.md").write_text(line * 340)  # 34,000 bytes on its own
         out = self.run_audit("--skip-security").stdout
-        self.assertIn("Codex reads at most 32 KiB of AGENTS.md files; those at the root total 33 KiB", out)
+        self.assertIn("Codex reads at most 32 KiB of AGENTS.md files by default; those at the root total 33 KiB", out)
 
     def test_instruction_links_are_not_read(self):
         self.state.update(commits=[], authors="")
