@@ -12,7 +12,7 @@ clone_or_pull() {
   fi
 }
 
-[ -d ~/.oh-my-zsh ] || git clone https://github.com/robbyrussell/oh-my-zsh.git ~/.oh-my-zsh
+[ -d ~/.oh-my-zsh ] || git clone https://github.com/ohmyzsh/ohmyzsh.git ~/.oh-my-zsh
 
 clone_or_pull https://github.com/Aloxaf/fzf-tab.git \
   ~/.oh-my-zsh/custom/plugins/fzf-tab

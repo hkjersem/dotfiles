@@ -2,7 +2,7 @@
 # npm-update
 # Like `npm outdated` + `npm install`, but skips major version bumps by default.
 # For packages where only a major bump exists, updates to latest within current major.
-# Respects minimum-release-age from .npmrc (in days, unlike pnpm which uses minutes).
+# Respects min-release-age from .npmrc (in days, unlike pnpm which uses minutes).
 #
 # Usage: npm-update [--dry-run] [-y] [--force] [--major] [--cooldown AGE] [<package>]
 #   <package>          Only update this package
