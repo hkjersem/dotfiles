@@ -121,6 +121,10 @@ the run counts towards when the skill is next due:
 python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done agents-md-repair
 ```
 
+It only appends to the dotfiles run log, never to the repository, so a
+request not to commit or change files does not rule it out. Say in the
+report that the run was recorded.
+
 Skip it for a narrowed or blocked run. A failure here does not change the
 result; mention it in the report.
 

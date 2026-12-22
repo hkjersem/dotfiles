@@ -141,6 +141,10 @@ python3 "$HOME/.dotfiles/scripts/dotfiles-due.py" --done repo-audit
 After a whole-repository deep audit, record `--done repo-audit:deep` instead;
 it also counts as an ordinary run.
 
+It only appends to the dotfiles run log, never to the repository, so a
+request not to commit or change files does not rule it out. Say in the
+report that the run was recorded.
+
 Skip it for a narrowed or blocked run, or when the task lists the commands you
 may run and this is not one of them. A failure here does not change the
 result; mention it in the report.
