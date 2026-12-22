@@ -184,11 +184,16 @@ print_header
 out_progress "Checking for outdated packages…"
 OUTDATED=$(pnpm outdated $RECURSIVE_FLAG --json 2>/dev/null || true)
 [[ -z "$OUTDATED" ]] && OUTDATED="{}"
+# pnpm 12.17+ also reports pnpm and node from packageManager and devEngines,
+# as devDependencies; keep only packages a package.json declares.
+DECLARED=$(_collect_workspace_pkgjsons | while IFS= read -r f; do cat "$f"; done | jq -sc '
+  [.[] | (.dependencies, .devDependencies, .peerDependencies, .optionalDependencies)
+   | objects | keys[]] | unique' 2>/dev/null) || DECLARED=""
 # pnpm 11.28+ keys a package found at several versions or dependency types as
 # "name@version (dev)"; collapse to one entry per name, keeping the oldest current.
 # pnpm outdated reports "wanted" and "latest" but not "current".
 # For this wrapper, "wanted" is the relevant baseline for update planning.
-OUTDATED=$(echo "$OUTDATED" | jq '
+OUTDATED=$(echo "$OUTDATED" | jq --argjson declared "${DECLARED:-null}" '
   def base_name: sub(" \\([^)]*\\)$"; "") | if test("^@?[^@]+@[^@]+$") then sub("@[^@]+$"; "") else . end;
   def version_key: (.current // .wanted // "") | split("-")[0] | split(".") | map(tonumber? // 0);
   if type == "object" then
@@ -196,6 +201,7 @@ OUTDATED=$(echo "$OUTDATED" | jq '
     # A project with update.githubActions set reports workflow actions too.
     | map(select(.value.dependencyType != "githubAction"))
     | map(.key |= base_name)
+    | map(select($declared == null or (.key as $name | $declared | index($name))))
     | group_by(.key)
     | map(min_by(.value | version_key))
     | from_entries

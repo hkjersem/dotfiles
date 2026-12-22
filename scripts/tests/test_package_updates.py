@@ -234,6 +234,20 @@ class PackageUpdateTests(unittest.TestCase):
         self.assertNotIn("(dev)", result.stdout)
         self.assertNotIn(["npm", ["view", "ms@2.1.1", "version"]], self.calls("npm"))
 
+    def test_pnpm_tool_versions_in_outdated_are_not_planned_as_packages(self):
+        self.package("ms", latest="2.1.3", current="2.0.0")
+        # pnpm 12.30 reports packageManager and devEngines.runtime like this.
+        dev = {"isDeprecated": False, "dependencyType": "devDependencies"}
+        self.fixture["outdated"]["node"] = {**dev, "current": "26.13.0", "wanted": "26.13.0", "latest": "26.15.1"}
+        self.fixture["outdated"]["pnpm"] = {**dev, "current": "12.18.0", "wanted": "12.18.0", "latest": "12.30.1"}
+        self.manifest("pnpm", {"ms": "2.0.0"})
+        result = self.invoke("--dry-run")
+        self.assert_success(result)
+        self.assertIn("ms", result.stdout)
+        self.assertNotIn("26.15.1", result.stdout)
+        self.assertNotIn("12.30.1", result.stdout)
+        self.assertEqual([args for _, args in self.calls("npm") if any(a.split("@")[0] in ("node", "pnpm") for a in args)], [])
+
     def actions_fixture(self):
         self.package("ms", latest="2.1.3", current="2.0.0")
         action = {"isDeprecated": False, "dependencyType": "githubAction"}
