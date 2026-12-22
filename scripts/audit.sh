@@ -456,6 +456,9 @@ for f in "$HOME"/.*; do
     # Managed by dotbot — skip
     printf '%s\n' "${DOTBOT_MANAGED[@]}" | grep -qx "$name" && continue
 
+    # This repository itself
+    [[ "$f" == "$DOTFILES" ]] && continue
+
     # Known app/system generated — skip
     printf '%s\n' "${KNOWN_GENERATED[@]}" | grep -qx "$name" && continue
 
