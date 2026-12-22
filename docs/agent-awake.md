@@ -26,7 +26,7 @@ Each agent gets hooks that run `scripts/agent-awake.py --hook`:
 | Agent | Starts a hold | Marks it busy | Refreshes it | Releases it | Sub-agents |
 |-------|---------------|---------------|--------------|-------------|------------|
 | Copilot CLI (also in `cplt`) | `userPromptSubmitted` | `preToolUse` | `postToolUse` | `agentStop`, `errorOccurred` when not recoverable, permission prompts; `sessionEnd` releases all | `subagentStart`, `subagentStop` |
-| Claude Code (also in `cplt`) | `UserPromptSubmit` | `PreToolUse` | `PostToolUse`, `PostToolUseFailure` | `Stop`, permission and idle prompts; `SessionEnd` releases all | `SubagentStart`, `SubagentStop` |
+| Claude Code (also in `cplt`) | `UserPromptSubmit` | `PreToolUse` | `PostToolUse`, `PostToolUseFailure` | `Stop`, `Interrupt` (Claude Code 2.1.335+), permission and idle prompts; `SessionEnd` releases all | `SubagentStart`, `SubagentStop` |
 | Codex CLI and app | `UserPromptSubmit` | `PreToolUse` | `PostToolUse` | `Stop`, `PermissionRequest`; `Interrupt` and `SessionEnd` release all | `SubagentStart`, `SubagentStop` |
 
 Copilot's hooks are in `~/.copilot/hooks/agent-awake.json`, and in the clean

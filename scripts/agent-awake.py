@@ -96,6 +96,7 @@ AGENTS = {
             ("SubagentStart", None, "substart"),
             ("SubagentStop", None, "substop"),
             ("Stop", None, "stop"),
+            ("Interrupt", None, "stop"),
             ("SessionEnd", None, "end"),
             ("Notification", "permission_prompt|idle_prompt|elicitation_dialog", "stop"),
         ),
