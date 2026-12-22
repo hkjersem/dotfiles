@@ -4,7 +4,8 @@ status: ready
 summary: Check where the agents we use read instructions, skills, hooks and MCP config, and keep sync and audit in step.
 kind: routine
 every: 1m
-last_done: 2026-10-20
+last_done: 2026-12-22
+due: 2027-01-08
 ---
 
 # Agent ecosystem review
@@ -74,13 +75,17 @@ expect today, and lists changes worth adopting. It covers:
      our skills and instructions.
    - pnpm (12.11+): `pnpm install` links skills that dependencies ship under
      `skills/<name>/SKILL.md` into project agent folders such as
-     `.claude/skills`, after `pnpm approve`. The `skills.dirs` setting picks
-     the folders. Check which folders it targets by default, whether it now
-     links without approval or into global folders, and that the links do not
-     end up in Git.
-5. Update third-party skills with `npx -y skills check -g`. Despite its name,
-   it installs updates as well as listing them, as `dotfiles-update` does.
-   Record which skills changed.
+     `.claude/skills`, after `pnpm approve`. By default it uses the
+     `.<agent>/skills` folders that exist at the workspace root; since 12.30
+     the `skills.dirs` setting lives in global config, and a project can only
+     turn linking off with `skills.dirs: []`. Since 12.24, `pnpm approve -g`
+     lets global installs link skills under home. Check whether this has
+     changed, that nothing links into our global skill folders unasked, and
+     that project links stay gitignored.
+5. Update third-party skills with `SKILLS_NO_CONFIG=1 npx -y skills update -g`,
+   as `dotfiles-update` does; since skills 1.7.5, `skills check -g` only lists
+   updates. npx honours npm's `min-release-age`, so a skills release newer than
+   that runs the previous version. Record which skills changed.
 6. Run `bash scripts/audit.sh` on this machine to confirm the installed state.
 7. Review regressions found since the previous run, using task briefs, test/CI
    outcomes and eval changes. Corrections within a session are left to each
@@ -156,3 +161,35 @@ expect today, and lists changes worth adopting. It covers:
   - Fixed during the baseline: the skill now names the injected instruction
     to the user, names concrete models, and gives workers a check of their
     own.
+- 2026-12-22: Checked against Claude Code, Codex 0.179, Copilot CLI 1.0.129
+  and app 1.8.0, and skills CLI 1.12.
+  - Fixed stale limits: Codex's 32 KiB is a configurable default and it warns
+    when it truncates; Claude reads about 40,000 characters per file at 200K
+    context; Copilot documents no CLI limit (`agents-md-repair`,
+    `audit-repo.sh`). `orchestrate`'s tools reference now names Copilot's
+    `general-purpose` worker, Claude's `.claude/skills`-only skill folders and
+    Codex's backend-dependent nesting.
+  - Skill folders unchanged for us: Copilot reads `~/.copilot/skills` and
+    `~/.agents/skills` and, since 1.0.129, project `.copilot/skills`; Claude
+    reads only `.claude/skills` and adds `~/.claude/rules/`; Codex still reads
+    the deprecated `~/.codex/skills`. No agent has a skill hook (only
+    telemetry events), so skills keep recording runs with `--done`.
+  - Codex 0.176 leaves skill descriptions out of its starting catalog by
+    default; added as an idea.
+  - Steps 4 and 5 updated for pnpm's skill linking and `skills update -g`
+    with `SKILLS_NO_CONFIG=1`. OpenCode is installed but unused and ignored in
+    the audit; nav-pilot's items don't clash with our skill names; the cplt
+    profile still reads the skill folders; audit clean apart from home-folder
+    warnings.
+  - Evals for the changed skills, 2 runs per arm, runner gpt-6.1-sol, grader
+    claude-sonnet-5.5. Gaps: agents-md-repair 0, +25, +12, 0g, 0, +8;
+    doc-sync (first baseline) +50, +20g, 0g, +58, +25g, +60, 0g; dotfiles
+    +75, +17g, +80, +75; repo-audit +8, 0g, +29, +100, +88, +6 (4 and 5
+    rewritten since 2026-11-10, so not comparable). No earlier regression
+    recurred.
+  - Fixed during the run: `doc-sync:6` failed 4/10 in both arms because the
+    agent skipped `--done` as "writing outside the repository"; the record
+    step in `doc-sync`, `repo-audit` and `agents-md-repair` now says it only
+    touches the run log, and the case reran at 10/10 against 4/10.
+  - One grader hung on `find /` past the 900 s timeout; regraded the four
+    affected runs on their own. Added as an idea.

@@ -42,7 +42,7 @@ _Nothing in progress._
 
 ## Routines
 
-- [Agent ecosystem review](roadmap/agent-ecosystem-review.md) · ready · routine · Check where the agents we use read instructions, skills, hooks and MCP config, and keep sync and audit in step. · every 1m · due: 2026-11-20
+- [Agent ecosystem review](roadmap/agent-ecosystem-review.md) · ready · routine · Check where the agents we use read instructions, skills, hooks and MCP config, and keep sync and audit in step. · every 1m · due: 2027-01-08
 - [Maintenance cost review](roadmap/maintenance-cost-review.md) · ready · routine · Measure what each command costs to keep, against how much it is used, and propose what to delete, merge or shrink. · every 1m · due: 2027-01-14
 - [Tool updates review](roadmap/tool-updates-review.md) · ready · routine · Read upstream changelogs for the tools this repo installs and wraps, and act on changes that affect it. · every 1m · due: 2027-01-08
 
@@ -70,6 +70,8 @@ _Nothing in progress._
 - **COPILOT_HOME warning**: setting it stops Copilot from reading `~/.agents/skills`, so the audit could warn when it is set. When: next time `audit-skills.sh` changes.
 - **Context split for Claude and Codex**: on work Macs, give them the same work and personal homes as Copilot (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) so work skills reach them only in work folders; until then they get personal skills and no work skills. When: work skills are wanted in Claude or Codex.
 - **Manage agent hooks, MCP and plugins**: Claude, Codex and Copilot all support user-level hooks and MCP. Keep files that hold secrets out of Git. When: a hook or MCP server is wanted on every machine.
+- **Codex skill descriptions**: since Codex 0.176 the starting skill catalog omits descriptions unless `[features] omit_skill_descriptions = false` is set in `~/.codex/config.toml`, so Codex may load our skills less often. When: Codex misses a skill it should load.
+- **Eval grader timeout**: a grader stuck in `find /` outlived `skill-evals.py`'s timeout, so the timeout should kill the whole process group. When: next `skill-evals.py` change, or a run hangs again.
 - **Skill trigger evals**: check that each authored skill's description makes agents load it for the right prompts and not for near-misses; `skill-evals.py` only warns when the with-skill arm skips the skill. When: a skill fails to load in real use, or its description changes.
 
 ## Not doing
