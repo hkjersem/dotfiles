@@ -1,6 +1,6 @@
 # Orchestration per tool
 
-Checked against the vendors' documentation in November 2026. Tool and agent
+Checked against the vendors' documentation in December 2026. Tool and agent
 names change between versions; check the tools you actually have before
 relying on a row below. Sources:
 [Claude Code subagents](https://code.claude.com/docs/en/sub-agents),
@@ -9,9 +9,9 @@ relying on a row below. Sources:
 
 | Step | Copilot CLI | Claude Code | Codex |
 |---|---|---|---|
-| Spawn a subagent | `task` tool with an agent type | `Agent` tool (formerly `Task`) with a subagent type | Explicitly spawn an agent; Codex delegates only when told to |
+| Spawn a subagent | `task` tool with an agent type | `Agent` tool (formerly `Task`) with a subagent type | Explicitly spawn an agent; by default Codex delegates only when told to |
 | Read-only scout | `explore` agent type | `Explore` subagent | `explorer` agent; subagents inherit your sandbox, so read-only is an instruction only |
-| Worker | `task` or `general-purpose` | `general-purpose` | `worker` |
+| Worker | `general-purpose` | `general-purpose` | `worker` |
 | Independent review | `rubber-duck` (another model family) or `code-review` | A reviewer subagent on another model | A spawned reviewer on another model or effort; `/review` is user-run |
 | Model per dispatch | `model` parameter | `model` parameter | Name the model and reasoning effort in the spawn request |
 | Parallel | Several background tasks in one turn | Several `Agent` calls in one turn; they run in the background by default | Spawn several agents and say whether to wait for all |
@@ -30,10 +30,12 @@ Notes:
   its own tool output stays out of yours. Prefer a fresh subagent with a brief,
   and always one for independent review. Subagents can nest, so tell every
   subagent not to spawn its own. The `model` parameter takes aliases such as
-  `haiku`, `sonnet` and `opus`.
+  `haiku`, `sonnet` and `opus`. Skills load from `.claude/skills`, not
+  `.agents/skills`.
 - **Codex:** say "spawn", how to split the work, whether to wait, and what each
   agent returns. Custom agent files cannot narrow the sandbox; set permissions
-  on the parent session.
+  on the parent session. Whether spawned agents can spawn their own depends on
+  the multi-agent backend, so tell every agent not to.
 - **Other tools:** map the steps to whatever the tool offers. Without a
   subagent tool, work inline.
 
@@ -44,6 +46,3 @@ was assumed.
 
 - Copilot CLI: whether a `model` given per dispatch overrides the `/subagents`
   preferences, and whether built-in agents load custom instructions.
-- Codex: how deep spawned agents can nest.
-- Claude Code: whether it reads skills from `.agents/skills` as well as
-  `.claude/skills`.

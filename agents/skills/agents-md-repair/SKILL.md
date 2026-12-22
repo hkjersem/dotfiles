@@ -63,12 +63,15 @@ skip what exceeds their budget. Measure what each target agent loads, in the
 unit its limit uses. As of late 2026:
 
 - Codex (hard limit): combines `AGENTS.md` files from the root to the working
-  folder and stops at 32 KiB in total (`project_doc_max_bytes`, measure with
-  `wc -c`) by default, silently cutting the deepest file.
+  folder and stops at 32 KiB in total by default (`project_doc_max_bytes`,
+  measure with `wc -c`), cutting whatever goes over; since 0.179 it warns
+  when it does.
 - Claude Code: recommends under 200 lines per `CLAUDE.md` (a target, not a
   cut-off). Hard limit: a nested file loaded on demand is cut at about 40,000
-  characters per file in a 200K context window.
-- Copilot (recommendation): keep an instruction file under about 1,000 lines.
+  characters per file in a 200K context window (more with 1M), and files over
+  4 MiB are skipped.
+- Copilot: no documented limit for the CLI. GitHub's advice to stay under
+  about 1,000 lines is for Copilot code review.
 
 These limits change; check current documentation when a file is close to one.
 Report content over a hard limit as a defect, since rules at the end are
