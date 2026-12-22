@@ -56,10 +56,12 @@ case "$pm" in
     if $deep; then
       echo "Running deep pnpm lockfile refresh..."
       if [[ -f pnpm-workspace.yaml ]]; then
-        pnpm -r --include-workspace-root update --depth Infinity --lockfile-only 2>/dev/null || true
+        refresh=(pnpm -r --include-workspace-root update --depth Infinity --lockfile-only)
       else
-        pnpm update --depth Infinity --lockfile-only 2>/dev/null || true
+        refresh=(pnpm update --depth Infinity --lockfile-only)
       fi
+      "${refresh[@]}" 2>/dev/null \
+        || echo "Warning: the lockfile refresh failed; auditing the current lockfile." >&2
     fi
 
     pnpm audit "${audit_fix[@]}" && exec pnpm install --lockfile-only
