@@ -4,7 +4,8 @@ status: ready
 summary: Read upstream changelogs for the tools this repo installs and wraps, and act on changes that affect it.
 kind: routine
 every: 1m
-last_done: 2026-10-20
+last_done: 2026-12-22
+due: 2027-01-08
 ---
 
 # Tool updates review
@@ -115,13 +116,15 @@ Runtime script, run from `~/.dotfiles/scripts` (needs Node and the Codex app):
 
 ```sh
 python3 - <<'PY'
-import importlib.util, sys
+import importlib.util, os, sys
+from pathlib import Path
 sys.path[:0] = [".", "lib"]
 spec = importlib.util.spec_from_file_location("clean_agents", "clean-agents.py")
 agents = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agents)
 runtime = agents.newest_runtime()
-print(runtime.name, agents.chat_cleanup.copilot_rpc(runtime, "check", ["00000000-0000-4000-8000-000000000000"]))
+home = Path(os.environ.get("COPILOT_HOME", Path.home() / ".copilot"))
+print(runtime.name, agents.chat_cleanup.copilot_rpc(runtime, "check", ["00000000-0000-4000-8000-000000000000"], home))
 from lib.codex_app_server import AppServer
 with AppServer("tool-updates-review") as server:
     print("Codex loaded threads:", len(list(server.paged("thread/loaded/list"))))
@@ -163,3 +166,34 @@ PY
   in `AGENTS.md` is 10.29. Node: projects pin 24, except `unleash` (22.17);
   fnm has 22.23.3 and 24.22.0. Node 22 reaches end-of-life on 2027-04-30.
   Yarn: `unleash` pins 4.9.2. No project pins Bun or npm.
+- 2026-12-22: Full run covering releases since 2026-10-20. Reviewed: skills
+  1.7.5 to 1.12.1; corepack 0.37.0; pnpm 11.28.7 to 12.30.1; npm 12.2.x; Bun
+  1.4.4 to 1.5.0; Yarn 4.19.0; Homebrew 7.0.11 to 7.0.21; fzf 0.75 and 0.76;
+  zoxide 0.11.0; 153 oh-my-zsh commits; dotbot (no release); Copilot CLI to
+  1.0.129; Claude Code 2.1.306 to 2.1.353; Codex 0.164 to 0.179.
+  - Fixed: `pmu` no longer plans `node` or `pnpm` when `pnpm outdated` lists
+    the versions pinned under `devEngines`.
+  - Fixed: Bun cooldowns accept every unit Bun documents, and Bun and pnpm
+    excludes with exact versions exempt only those versions.
+  - Fixed: `agent-awake` releases Claude Code's hold on its new `Interrupt`
+    hook, `osxdefaults.sh` uses `lsregister`'s current domain syntax,
+    `audit.sh` no longer reports `~/.dotfiles` as untracked, and the oh-my-zsh
+    URL and stale comments are updated.
+  - Fixed: global `skills` calls run with `SKILLS_NO_CONFIG=1`, so a user
+    config cannot change them, and `pma --deep` warns when its lockfile
+    refresh fails instead of hiding it.
+  - Fixed: the Copilot runtime live check passes the `home` argument
+    `copilot_rpc` now needs.
+  - Left alone: the `skills update -g` exit status, the skills risk-audit
+    prompt, the lock path, `brew bundle check`, the dotbot pin and
+    LSQuarantine. Codex's `thread/delete` is permanent, so `clean-agents`
+    keeps archiving; Codex now leaves recent logs uncompressed, which eases
+    the `.jsonl.zst` gap in `codex-resume`.
+  - Live checks pass except `codex-resume --now`, skipped because Codex's
+    5-hour limit was used up. `agent-awake` shows Claude's hooks as partial
+    until `agent-awake --install` adds `Interrupt`.
+  - Baseline: pnpm pins range from 10.29.3 to 12.18.0, and the oldest pnpm 11
+    pin is 11.1.1; the floor stays 10.29. Node: projects pin 24 and 26, except
+    `unleash` (22, Yarn 4.9.2); fnm has 22.24.0, 24.24.0 and 26.15.1 (default
+    and LTS). Node 22 reaches end-of-life on 2027-04-30. No project pins Bun or
+    npm.

@@ -44,7 +44,7 @@ _Nothing in progress._
 
 - [Agent ecosystem review](roadmap/agent-ecosystem-review.md) · ready · routine · Check where the agents we use read instructions, skills, hooks and MCP config, and keep sync and audit in step. · every 1m · due: 2026-11-20
 - [Maintenance cost review](roadmap/maintenance-cost-review.md) · ready · routine · Measure what each command costs to keep, against how much it is used, and propose what to delete, merge or shrink. · every 1m · due: 2027-01-14
-- [Tool updates review](roadmap/tool-updates-review.md) · ready · routine · Read upstream changelogs for the tools this repo installs and wraps, and act on changes that affect it. · every 1m · due: 2026-11-20
+- [Tool updates review](roadmap/tool-updates-review.md) · ready · routine · Read upstream changelogs for the tools this repo installs and wraps, and act on changes that affect it. · every 1m · due: 2027-01-08
 
 ## Later
 
@@ -56,7 +56,6 @@ _Nothing in progress._
 - [Move to a new Mac](roadmap/machine-migration.md) · idea · Encrypted migration bundle of settings and chosen home items, with a left-behind report. · after: machine-settings-backup, repos-status
 - [Shell history sync between Macs](roadmap/shell-history-sync.md) · idea · investigation · Merge zsh history between my Macs on demand over the local network, with no cloud service.
 - [Stack skill packs](roadmap/stack-skill-packs.md) · idea · Offer stack-specific skills (Vue, Nuxt, React, iOS) only in sessions launched in a matching repository, across Copilot, Codex and Claude Code.
-- [Verify the Node 26 LTS switch](roadmap/node-26-lts-switch.md) · planned · investigation · Check that the first dotfiles-update after Node 26 becomes LTS installs it cleanly with corepack, globals and package managers working. · when: Node 26 becomes LTS (planned 2026-10-28) and dotfiles-update has run
 <!-- roadmap:end -->
 
 ## Ideas
@@ -65,7 +64,8 @@ _Nothing in progress._
 
 - **Corepack `devEngines.packageManager`**: corepack 0.36 reads it when `packageManager` is missing, but `audit-repo.sh` and `_detect-pm.sh` don't. When: a project uses it.
 - **Bundled JavaScript dependency audits**: check whether `audit-repo`'s npm/pnpm findings miss vulnerable dependencies embedded in framework bundles, and whether an existing tool or narrow supplemental check can report them accurately. When: revisiting `audit-repo` security coverage.
-- **Bun 1.4 support**: use `bun audit fix`, check the `bun outdated` parsing after the Rust rewrite, and fix the outdated "bun does not support catalogs" message. When: Bun is installed on a machine.
+- **Bun 1.4 support**: use `bun audit fix`, and check the `bun outdated` parsing after the Rust rewrite. When: Bun is installed on a machine.
+- **pnpm install cooldown gap**: `pmu --cooldown` shorter than the project's `minimumReleaseAge` can pick a version that `pnpm install` then refuses; pnpm 11.29+ accepts `--minimum-release-age`, usable only behind a version check. When: `pmu --cooldown` hits it.
 - **codex-resume queue start**: the experimental `thread/queue/start` or `codex queue` could send right away instead of waiting for the app. `--reset` also ignores `rateLimitsByLimitId`. When: next codex-resume change.
 - **COPILOT_HOME warning**: setting it stops Copilot from reading `~/.agents/skills`, so the audit could warn when it is set. When: next time `audit-skills.sh` changes.
 - **Context split for Claude and Codex**: on work Macs, give them the same work and personal homes as Copilot (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) so work skills reach them only in work folders; until then they get personal skills and no work skills. When: work skills are wanted in Claude or Codex.
