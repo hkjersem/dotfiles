@@ -115,7 +115,7 @@ then
     subheader "Skills"
     # Each skills step builds on the previous one, so stop the chain at the first failure.
     bash ~/.dotfiles/scripts/sync-agent-skills.sh --quiet \
-        && npx -y skills update -g \
+        && SKILLS_NO_CONFIG=1 npx -y skills update -g \
         && bash ~/.dotfiles/scripts/sync-agent-skills.sh --update \
         && bash ~/.dotfiles/scripts/audit-skills.sh --fix-symlinks --fix-lockfile --quiet \
         || step_failed "skills"

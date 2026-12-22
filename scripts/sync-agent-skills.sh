@@ -8,8 +8,9 @@
 #
 # --update runs `npx skills update --project` in each work or personal
 # collection that exists; `npx skills update -g` covers ~/.agents/skills.
-# Collection commands run with SKILLS_NO_CONFIG=1, so a default scope in the
-# user's skills config cannot redirect them to ~/.agents/skills.
+# Skills commands run with SKILLS_NO_CONFIG=1, so the user's skills config
+# cannot redirect collection commands to ~/.agents/skills or change what the
+# manifests install.
 #
 # Repo-authored skills are linked into ~/.agents/skills. Existing paths are
 # never overwritten: conflicting names are reported and left unchanged.
@@ -225,7 +226,7 @@ install_skill() {
     # The manifest loop reads from stdin, so child commands must not inherit it
     # and consume entries that have not been processed yet.
     if [ "$location" = global ]; then
-        npx -y skills add "$source" --skill "$skill_name" -g -y </dev/null
+        SKILLS_NO_CONFIG=1 npx -y skills add "$source" --skill "$skill_name" -g -y </dev/null
     else
         root=$(skills_location_root "$location")
         mkdir -p "$root" \
@@ -262,7 +263,7 @@ uninstall_skill() {
         return 0
     fi
     if [ "$location" = global ]; then
-        npx -y skills remove "$skill_name" -g -y </dev/null
+        SKILLS_NO_CONFIG=1 npx -y skills remove "$skill_name" -g -y </dev/null
     else
         (cd "$(skills_location_root "$location")" && SKILLS_NO_CONFIG=1 npx -y skills remove "$skill_name" -y </dev/null)
     fi || {
