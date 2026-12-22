@@ -26,7 +26,10 @@ user's (`~/.npmrc`, `~/.bunfig.toml`, or pnpm's global `minimumReleaseAge`).
 `--cooldown AGE` overrides them using `m`, `h`, `d`, `w`, combinable largest first (e.g. `--cooldown 3d`
 or `--cooldown 1d12h`), including
 `--cooldown 0` to disable the cooldown (`0d` also works). Other bare integers
-are not accepted.
+are not accepted. Without `--cooldown`, packages the configuration exempts
+(pnpm's `minimumReleaseAgeExclude`, Bun's `minimumReleaseAgeExcludes`, npm's
+`min-release-age-exclude`) skip the cooldown; an entry such as
+`typescript@5.4.5` exempts only that version.
 Use `--yes` only when
 you intend to skip confirmation. `pma --deep` additionally refreshes pnpm's
 lockfile before auditing; it is not a read-only check. `pma` applies fixes

@@ -48,16 +48,19 @@ for _bunfig in "$ROOT/bunfig.toml" "$HOME/.bunfig.toml"; do
       if [[ -z "$COOLDOWN_MINUTES" ]]; then
         COOLDOWN_MINUTES="$_bun_age_mins"
         COOLDOWN_SOURCE="$_bunfig"
+        while IFS= read -r _entry; do
+          [[ -n "$_entry" ]] && COOLDOWN_EXCLUDE+=("$_entry")
+        done < <(read_bunfig_excludes "$_bunfig" || true)
       fi
     fi
   fi
   [[ -n "$COOLDOWN_MINUTES" ]] && break
 done
-unset _bunfig _bun_age_str _bun_age_mins
+unset _bunfig _bun_age_str _bun_age_mins _entry
 
 # ── bun hooks ─────────────────────────────────────────────────────────────────
 _find_location_extra() { echo ""; }
-_apply_catalog()       { echo "  $OUT_WARN bun does not support catalogs"; }
+_apply_catalog()       { echo "  $OUT_WARN pmu does not update Bun catalogs yet"; }
 _pm_install() {
   out_section "bun install"
   bun install

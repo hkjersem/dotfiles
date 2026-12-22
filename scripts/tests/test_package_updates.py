@@ -49,12 +49,39 @@ class DurationArgumentTests(unittest.TestCase):
             ("3  # comment", "days", "4320"), ("007", "minutes", "7"),
             ("3 days", "minutes", ""), ("3 days", "days", ""),
             ("3d", "days", ""), ("-1", "minutes", ""), ("", "minutes", ""),
+            # Bun's documented forms: "90m", "12 hours", "3d", "2 weeks".
+            ("3d", "seconds", "4320"), ("90m", "seconds", "90"), ("12 hours", "seconds", "720"),
+            ("2 weeks", "seconds", "20160"), ("3x", "seconds", ""),
         ):
             with self.subTest(value=value, unit=unit):
                 result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), value, unit],
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, expected)
+
+    def test_cooldown_excludes_with_versions_exempt_only_those_versions(self):
+        script = ('source "$1/scripts/package-manager/_update-lib.sh"; '
+                  'COOLDOWN_EXCLUDE=(typescript@5.4.5 "esbuild@0.21.4 || 0.21.5" "@types/*" ms); '
+                  'is_cooldown_excluded "$2" "$3" && echo yes || echo no')
+        for pkg, version, expected in (
+            ("typescript", "5.4.5", "yes"), ("typescript", "5.4.6", "no"), ("typescript", "", "no"),
+            ("esbuild", "0.21.5", "yes"), ("esbuild", "0.21.6", "no"),
+            ("@types/node", "26.0.0", "yes"), ("ms", "", "yes"), ("other", "1.0.0", "no"),
+        ):
+            with self.subTest(pkg=pkg, version=version):
+                result = subprocess.run(["/bin/bash", "-c", script, "test", str(REPO), pkg, version],
+                                        text=True, capture_output=True, env={**os.environ, "PM_NAME": "pnpm"})
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
+    def test_bunfig_excludes_are_read_from_a_multiline_array(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bunfig = Path(tmp) / "bunfig.toml"
+            bunfig.write_text('[install]\nminimumReleaseAge = "3d"\nminimumReleaseAgeExcludes = [\n'
+                              '  "@types/bun", # trusted\n  \'esbuild@0.21.4 || 0.21.5\',\n]\n'
+                              '[run]\nshell = "system"\n')
+            result = subprocess.run(["/bin/bash", "-c", 'source "$1/scripts/lib/pm-utils.sh"; read_bunfig_excludes "$2"',
+                                     "test", str(REPO), str(bunfig)], text=True, capture_output=True)
+        self.assertEqual(result.stdout.splitlines(), ["@types/bun", "esbuild@0.21.4 || 0.21.5"])
 
 
 class LocationTests(unittest.TestCase):

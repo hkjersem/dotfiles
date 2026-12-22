@@ -17,21 +17,22 @@ format_duration() {
 }
 
 # Convert a bun/human duration string or bare seconds integer to minutes.
-# Accepts: 259200 (bare seconds integer), "3 days", "2 weeks", "6 hours", "24 minutes", "300 seconds"
+# Accepts: 259200 (bare seconds integer), "3 days", "2 weeks", "6 hours", "24 minutes",
+# "300 seconds", and Bun's short forms with or without a space: "3d", "90m", "12h", "2w".
 # Prints minutes, or nothing if the unit is unrecognized or num is non-integer.
 parse_duration_minutes() {
   local dur="${1//\"/}"; dur="${dur//\'/}"
   local num unit
-  read -r num unit <<< "$dur"
-  [[ "$num" =~ ^[0-9]+$ ]] || { echo ""; return; }
-  case "${unit%s}" in  # strip trailing 's'
-    second) echo $(( num / 60 )) ;;
-    minute) echo "$num" ;;
-    hour)   echo $(( num * 60 )) ;;
-    day)    echo $(( num * 1440 )) ;;
-    week)   echo $(( num * 10080 )) ;;
-    "")     echo $(( num / 60 )) ;;  # bare integer = seconds
-    *)      echo "" ;;
+  [[ "$dur" =~ ^[[:space:]]*([0-9]+)[[:space:]]*([[:alpha:]]*)[[:space:]]*$ ]] || { echo ""; return; }
+  num="${BASH_REMATCH[1]}"; unit="${BASH_REMATCH[2]}"
+  case "$unit" in
+    s|second|seconds) echo $(( num / 60 )) ;;
+    m|minute|minutes) echo "$num" ;;
+    h|hour|hours)     echo $(( num * 60 )) ;;
+    d|day|days)       echo $(( num * 1440 )) ;;
+    w|week|weeks)     echo $(( num * 10080 )) ;;
+    "")               echo $(( num / 60 )) ;;  # bare integer = seconds
+    *)                echo "" ;;
   esac
 }
 
@@ -43,11 +44,11 @@ parse_duration_minutes() {
 release_age_minutes() {
   local value number suffix
   value=$(printf '%s\n' "$1" | sed "s/[[:space:]]*#.*//; s/[\"']//g; s/^[[:space:]]*//; s/[[:space:]]*$//")
-  [[ "$value" =~ ^([0-9]{1,9})([[:space:]]+[[:alpha:]]+)?$ ]] || return 0
+  [[ "$value" =~ ^([0-9]{1,9})[[:space:]]*([[:alpha:]]+)?$ ]] || return 0
   number=$((10#${BASH_REMATCH[1]}))
   suffix="${BASH_REMATCH[2]:-}"
   case "$2" in
-    seconds) parse_duration_minutes "${number}${suffix}" ;;
+    seconds) parse_duration_minutes "${number} ${suffix}" ;;
     days)    [[ -z "$suffix" ]] && echo $(( number * 1440 )) ;;
     minutes) [[ -z "$suffix" ]] && echo "$number" ;;
   esac
@@ -61,6 +62,15 @@ read_bunfig_mra() {
   awk '/^\[install\]/{f=1;next} /^\[/{f=0} f && /^[[:space:]]*minimumReleaseAge[[:space:]]*=/' \
     "${1:?bunfig file required}" 2>/dev/null \
     | head -1 | sed 's/.*=[[:space:]]*//' | tr -d "\"'" | sed 's/[[:space:]]*#.*//' | xargs
+}
+
+# Print each minimumReleaseAgeExcludes entry from bunfig.toml's [install]
+# section, one per line; the array may span several lines.
+read_bunfig_excludes() {
+  awk '/^\[install\]/{f=1;next} /^\[/{f=0}
+       f && /^[[:space:]]*minimumReleaseAgeExcludes[[:space:]]*=/{a=1}
+       a {sub(/#.*/, ""); print; if (/\]/) exit}' "${1:?bunfig file required}" 2>/dev/null \
+    | sed 's/^[^=]*=//' | grep -oE "\"[^\"]*\"|'[^']*'" | sed "s/^[\"']//; s/[\"']\$//"
 }
 
 # Read release-age from an .npmrc file and populate cooldown globals.

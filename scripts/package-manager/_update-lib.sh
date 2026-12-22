@@ -201,8 +201,12 @@ version_age_minutes() {
   echo $(( (now - epoch) / 60 ))
 }
 
+# Usage: is_cooldown_excluded <pkg> [version]
+# Entries are a name or glob (every version), or "name@1.2.3 || 1.2.4" (only
+# those exact versions, as pnpm and Bun allow); without a version only the former match.
 is_cooldown_excluded() {
-  local pkg="$1" entry name_part
+  local pkg="$1" version="${2:-}" entry name_part versions listed
+  local -a listed_versions
   [[ ${#COOLDOWN_EXCLUDE[@]} -eq 0 ]] && return 1
   for entry in "${COOLDOWN_EXCLUDE[@]}"; do
     if [[ "$entry" == @* ]]; then
@@ -211,7 +215,14 @@ is_cooldown_excluded() {
       name_part="${entry%%@*}"
     fi
     # shellcheck disable=SC2053  # entries may be globs such as @scope/*
-    [[ "$pkg" == $name_part ]] && return 0
+    [[ "$pkg" == $name_part ]] || continue
+    versions="${entry#"$name_part"}"
+    [[ -z "$versions" ]] && return 0
+    [[ -z "$version" || -z "${versions#@}" ]] && continue
+    read -ra listed_versions <<< "${versions#@}"
+    for listed in "${listed_versions[@]}"; do
+      [[ "$listed" == "$version" ]] && return 0
+    done
   done
   return 1
 }
@@ -925,7 +936,7 @@ run_plan() {
       tgt="$latest"
     fi
 
-    if $COOLDOWN_ACTIVE && ! is_cooldown_excluded "$pkg"; then
+    if $COOLDOWN_ACTIVE && ! is_cooldown_excluded "$pkg" "$tgt"; then
       local pkg_times="" time_index
       for ((time_index=0; time_index<${#_time_pkgs[@]}; time_index++)); do
         if [[ "${_time_pkgs[$time_index]}" == "$pkg" ]]; then
