@@ -99,7 +99,7 @@ class DotfilesStatusTests(unittest.TestCase):
 
     def test_tail_lists_names_and_rejects_unknown_or_missing_logs(self):
         names = [line.split()[0] for line in self.run_status("--tail").stdout.splitlines()]
-        self.assertEqual(names, ["runs", "codex-resume", "agent-awake"])
+        self.assertEqual(names, ["runs", "events", "codex-resume", "agent-awake"])
         unknown = self.run_status("--tail", "nope")
         self.assertEqual(unknown.returncode, 2)
         self.assertIn("codex-resume", unknown.stderr)

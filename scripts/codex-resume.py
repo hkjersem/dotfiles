@@ -88,7 +88,12 @@ is stored in the LaunchAgent plist.
 --start-window reads the limits when the run starts and sends nothing while a
 5-hour window is running or ordinary usage is blocked. A 5-hour window counts
 as not running when it is absent, has reset, or reports 0% with a reset a full
-window ahead; the live response without a running window is unverified.
+window ahead, as the live response does without a running window.
+
+When a message the app took starts a new 5-hour or weekly usage window, that is
+recorded as an event in ~/.local/state/machine-events/events.jsonl, which Local
+Relay reads; see docs/machine-events.md. The limits do not say who started a
+window, so one that began within a minute of the reply counts as started by it.
 
 --list shows your unarchived chats on this Mac from the Codex app's sidebar
 catalogue, plus new chats it has not caught up with (such as one whose first
@@ -130,6 +135,7 @@ from xml.parsers.expat import ExpatError
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import agent_awake  # noqa: E402
 import codex_app_server  # noqa: E402
+import machine_events  # noqa: E402
 import output  # noqa: E402
 import command_help  # noqa: E402
 
@@ -194,8 +200,17 @@ FIVE_HOUR_MINUTES = 300
 WEEKLY_MINUTES = 10080
 # An unused window may report 0% with a reset a full window ahead; allow for clock and rounding drift.
 IDLE_WINDOW_TOLERANCE_SECONDS = 120
+# The event recorded when a message starts a new window of this length.
+QUOTA_EVENTS = {FIVE_HOUR_MINUTES: "codex.quota.5h.started", WEEKLY_MINUTES: "codex.quota.weekly.started"}
+# Codex dates a window from a few seconds after the reply that started it began, up to 16 seconds in its logs.
+QUOTA_START_BEFORE = timedelta(seconds=10)
+QUOTA_START_AFTER = timedelta(seconds=60)
+# An unused window's reset moves with the clock, so one still at 0% is read again to see whether it has started.
+QUOTA_READS = 4
 QUOTA_READ_SECONDS = 15
 QUOTA_RESET_DRIFT = timedelta(seconds=5)
+# Two runs can see the same window start; two real starts are further apart than this.
+QUOTA_SAME_START = timedelta(minutes=5)
 DEFAULT_MESSAGE = "continue"
 WEEKLY_MESSAGE = "What’s next? Reply briefly with suggestions only. Don’t take any actions."
 STATUS_LABEL_WIDTH = 12
@@ -695,7 +710,7 @@ def watch_queued(entries, left=None):
         return lambda: entry["stamp"]() + prefix
 
     started = time.monotonic()
-    waiting, replies, unknown = list(entries), [], []
+    waiting, replies, unknown, taken = list(entries), [], [], []
     # The app only sends to a chat it shows, so chats are opened one at a time: the next once the app has
     # taken the open chat's message or its wait has run out. Chats waiting their turn do not time out.
     opening = None
@@ -725,7 +740,8 @@ def watch_queued(entries, left=None):
             if not queued:
                 print(f"{stamp(entry)()}The app took the message from the queue.", flush=True)
                 waiting.remove(entry)
-                replies.append({**entry, "taken": time.monotonic()})
+                replies.append({**entry, "taken": time.monotonic(), "taken_at": local_now()})
+                taken.append(replies[-1])
                 if entry is opening:
                     opening = None
             elif waited >= QUEUE_PICKUP_SECONDS and (opening is None or opening is entry):
@@ -754,6 +770,7 @@ def watch_queued(entries, left=None):
             print(f"{stamp(entry)()}{result or 'Codex is replying.'}", flush=True)
         if waiting or replies:
             time.sleep(QUEUE_POLL_SECONDS)
+    record_quota_starts(taken)
     if unknown:
         raise RuntimeError(" ".join(unknown))
 
@@ -781,6 +798,61 @@ def usage_limits(*, for_weekly_start=False):
     if not windows:
         raise RuntimeError("Codex reported no usage limits.")
     return windows
+
+
+def reply_started(entry):
+    """When the reply to a message the app took began: from the session log, else when it was seen taken."""
+    path = chat_log(entry["chat"])
+    offset = entry["offset"] if path is not None and path == entry["path"] else 0
+    try:
+        for record, payload in turn_records(path, offset, entry["queued_at"]) if path is not None else []:
+            if payload["type"] == "task_started":
+                return record_time(record)
+    except OSError:
+        pass
+    return entry["taken_at"]
+
+
+def quota_starts(replies):
+    """The usage windows that began with one of the replies, given when each reply began, as (minutes, start,
+    reset). A window running before the reply began earlier; an unused one has not begun, and its reset keeps
+    moving with the clock."""
+    found, previous = {}, {}
+    for attempt in range(QUOTA_READS):
+        if attempt:
+            time.sleep(QUOTA_READ_SECONDS)
+        pending = {}
+        for window in usage_limits():
+            minutes, resets = window["minutes"], window["resets"]
+            if minutes not in QUOTA_EVENTS or minutes in found:
+                continue
+            start = resets - timedelta(minutes=minutes)
+            if not any(reply - QUOTA_START_BEFORE <= start <= reply + QUOTA_START_AFTER for reply in replies):
+                continue
+            if window["used"] > 0 or (minutes in previous
+                                      and abs(resets - previous[minutes]) <= QUOTA_RESET_DRIFT):
+                found[minutes] = (minutes, start, resets)
+            else:
+                pending[minutes] = resets
+        if not pending:
+            break
+        previous = pending
+    return list(found.values())
+
+
+def record_quota_starts(taken):
+    """Record an event for each usage window the taken messages started, for Local Relay to show. A failure is
+    logged and never affects the resume."""
+    if not taken:
+        return
+    stamp = taken[0]["stamp"]
+    try:
+        for minutes, start, resets in quota_starts([reply_started(entry) for entry in taken]):
+            if machine_events.record(QUOTA_EVENTS[minutes], start, {"resets_at": resets}, QUOTA_SAME_START):
+                print(f"{stamp()}Started a new {LIMIT_NAMES[minutes]} quota, which resets {format_time(resets)}.",
+                      flush=True)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"{stamp()}Could not record whether a new quota started: {error}", file=sys.stderr, flush=True)
 
 
 def start_window_skip_reason(now=None):

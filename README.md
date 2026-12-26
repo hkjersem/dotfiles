@@ -170,6 +170,10 @@ dotfiles-status
 dotfiles-status --tail codex-resume   # last 20 lines, then follow; Tab lists the names
 ```
 
+Commands record things that happen on this Mac and that other local apps may
+show in one event log, `~/.local/state/machine-events/events.jsonl`, without
+private details. See [docs/machine-events.md](docs/machine-events.md).
+
 ## Machine profile
 
 The first `dotfiles-install` or `dotfiles-update` asks whether this is a `personal`

@@ -231,8 +231,23 @@ was queued or taken, the run says to check the chat before retrying. After the
 app takes it, the log says whether the reply finished or ended with an error,
 such as a usage limit.
 
+After the replies, it can take up to 45 seconds more to record
+[machine events](#machine-events).
+
 Add `--message "text"` to `--time`, `--reset` or `--now` to send that text
 instead. It must be one line and not start with `/`.
+
+## Machine events
+
+After the replies, `codex-resume` reads the limits and records an event in the
+[machine event log](machine-events.md) for each 5-hour or weekly quota its
+messages started. A message that starts both quotas records both events.
+
+Quota starts are recorded from when this was added; earlier ones are not filled
+in. A quota you start yourself is not recorded, unless it began within a minute
+of a `codex-resume` reply, since Codex does not say who started it. A start is
+missed when the limits cannot be read, which is only logged, or when the app
+takes a message after `codex-resume` has stopped following it.
 
 ## Requirements and logs
 

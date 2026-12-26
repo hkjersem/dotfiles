@@ -38,8 +38,8 @@ entries marked `backup=True`:
 | `~/.local/state/dotfiles/runs.jsonl` | When maintenance last ran (`dotfiles-due`); without it, everything counts as never run |
 
 Background jobs are not copied: `recreate` names the command that sets each up
-again, such as `codex-resume --recurring`. Logs, caches and session state are left
-out.
+again, such as `codex-resume --recurring`. Logs, caches, session state and the
+machine event log are left out.
 
 ## Scope
 

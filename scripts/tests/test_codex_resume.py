@@ -72,6 +72,7 @@ def local_zone(name):
 
 
 REAL_APP_SERVER_REQUEST = codex_resume.app_server_request
+REAL_RECORD_QUOTA_STARTS = codex_resume.record_quota_starts
 REAL_OPEN_APP = codex_resume.open_app
 REAL_OPEN_CHAT = codex_resume.open_chat
 
@@ -105,6 +106,10 @@ class CodexResumeTests(unittest.TestCase):
         chat = patch.object(codex_resume, "open_chat")
         self.open_chat = chat.start()
         self.addCleanup(chat.stop)
+        # Following a taken message would read the usage limits; tests of the quota events use the real one.
+        starts = patch.object(codex_resume, "record_quota_starts")
+        self.record_quota_starts = starts.start()
+        self.addCleanup(starts.stop)
         # --status reads the recurring job, so keep this Mac's job out of the output.
         recurring = patch.object(codex_resume, "RECURRING_PLIST_PATH", Path("/nonexistent/recurring.plist"))
         recurring.start()
@@ -2854,6 +2859,74 @@ class CodexResumeTests(unittest.TestCase):
                     codex_resume.main([*action, "--start-window"])
                 self.assertEqual(error.exception.code, 2)
 
+    REPLY = datetime.fromisoformat("2026-12-20T14:14:10+01:00")
+
+    def quota_events(self, *readings, taken_at=REPLY, path=None):
+        """Record the quota starts of a reply that began at REPLY, with one (minutes, used, reset) list or error
+        per limits reading; return the events in the log."""
+        taken = [{"chat": {"id": "secret-chat-id", "name": "Secret chat title"}, "path": path, "offset": 0,
+                  "queued_at": self.REPLY - timedelta(seconds=5), "taken_at": taken_at, "stamp": lambda: "[t] "}]
+        limits = [reading if isinstance(reading, Exception) else [
+            {"name": "", "minutes": minutes, "used": used, "resets": datetime.fromisoformat(resets)}
+            for minutes, used, resets in reading] for reading in readings]
+        with (tempfile.TemporaryDirectory() as state,
+              patch.dict(os.environ, {"DOTFILES_STATE_HOME": state}),
+              patch.object(codex_resume, "chat_log", return_value=path),
+              patch.object(codex_resume, "usage_limits", side_effect=limits) as self.limit_reads,
+              patch.object(codex_resume.time, "sleep"),
+              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
+            REAL_RECORD_QUOTA_STARTS(taken)
+            log = Path(state) / "machine-events/events.jsonl"
+            self.logged = log.read_text() if log.exists() else ""
+        self.printed, self.errors = output.getvalue(), errors.getvalue()
+        return [(event["type"], event["time"], event["data"]) for event in map(json.loads, self.logged.splitlines())]
+
+    # As Codex reported them on 20.12.2026: the window began 14 seconds after the reply did.
+    STARTED = (300, 1, "2026-12-20T19:14:24+01:00")
+    WEEK_RUNNING = (10080, 40, "2026-12-26T23:11:29+01:00")
+
+    def test_a_message_that_starts_a_5_hour_quota_is_recorded(self):
+        self.assertEqual(self.quota_events([self.STARTED, self.WEEK_RUNNING]), [
+            ("codex.quota.5h.started", "2026-12-20T13:14:24Z", {"resets_at": "2026-12-20T18:14:24Z"})])
+        self.assertNotIn("ecret", self.logged)
+        self.assertEqual(self.printed,
+                         "[t] Started a new 5-hour quota, which resets 20.12.2026 kl. 19.14.\n")
+
+    def test_a_message_that_starts_both_quotas_records_each_as_its_own_type(self):
+        self.assertEqual(self.quota_events([self.STARTED, (10080, 1, "2026-12-27T14:14:24+01:00")]), [
+            ("codex.quota.5h.started", "2026-12-20T13:14:24Z", {"resets_at": "2026-12-20T18:14:24Z"}),
+            ("codex.quota.weekly.started", "2026-12-20T13:14:24Z", {"resets_at": "2026-12-27T13:14:24Z"})])
+
+    def test_quotas_already_running_when_the_reply_began_are_not_recorded(self):
+        self.assertEqual(self.quota_events([(300, 9, "2026-12-20T19:12:00+01:00"), self.WEEK_RUNNING]), [])
+        self.assertEqual(self.limit_reads.call_count, 1)
+
+    def test_an_unused_quota_whose_reset_moves_with_the_clock_is_not_recorded(self):
+        # As after a reply the weekly limit stopped: nothing was used, so no 5-hour window began.
+        readings = [[(300, 0, f"2026-12-20T19:14:{second}+01:00")] for second in (12, 27, 42, 57)]
+        self.assertEqual(self.quota_events(*readings), [])
+
+    def test_a_new_quota_still_at_0_percent_is_recorded_once_its_reset_stands_still(self):
+        readings = [[(300, 0, f"2026-12-20T19:14:{second}+01:00")] for second in (12, 24, 24)]
+        self.assertEqual([event[1] for event in self.quota_events(*readings)], ["2026-12-20T13:14:24Z"])
+
+    def test_a_message_taken_between_checks_is_dated_by_its_session_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log.jsonl"
+            log.write_text(json.dumps({"timestamp": "2026-12-20T13:14:10.500Z", "type": "event_msg",
+                                       "payload": {"type": "task_started"}}) + "\n")
+            late = self.REPLY + timedelta(minutes=14)
+            self.assertEqual(len(self.quota_events([self.STARTED], taken_at=late, path=log)), 1)
+        self.assertEqual(self.quota_events([self.STARTED], taken_at=late), [])
+
+    def test_unreadable_limits_are_logged_without_failing_the_resume(self):
+        self.assertEqual(self.quota_events(RuntimeError("app server is down")), [])
+        self.assertEqual(self.errors, "[t] Could not record whether a new quota started: app server is down\n")
+
+    def test_only_messages_the_app_took_can_start_a_quota(self):
+        self.watch(self.entries("a", "b"), lambda chat, item: chat["id"] == "b")
+        (taken,), _ = self.record_quota_starts.call_args
+        self.assertEqual([entry["chat"]["id"] for entry in taken], ["a"])
 
 
 if __name__ == "__main__":

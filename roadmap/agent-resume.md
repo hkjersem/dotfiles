@@ -69,7 +69,7 @@ rather than on code inside `codex-resume.py`.
   agent-awake wakes for both, and the one-time steps to move each Mac over.
 - Constraints: never continue a session its agent is already waiting on;
   record each resume so nothing is sent twice; Codex behaviour stays as it is
-  today.
+  today, including the [quota events](../docs/machine-events.md) Local Relay reads.
 - Migration: no one-time migration code in the repository. When the work is
   done, give the user commands to paste on each Mac that remove the old
   `codex-resume` LaunchAgents, logs and state, and set up `agent-resume`.

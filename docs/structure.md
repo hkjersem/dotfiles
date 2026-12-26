@@ -31,7 +31,7 @@ role, such as being sourced by other scripts.
 | `scripts/lib/run_cadence.py` | Locked run log in `~/.local/state/dotfiles/runs.jsonl`: the recorder the cadence commands call at completion (`record ITEM OUTCOME [--repo PATH]` from Bash) and the repository keying `dotfiles-due` reads. `DOTFILES_STATE_HOME` replaces the state folder in tests |
 | `scripts/skill-evals.py` | Run repo-authored skill evals in isolated Copilot CLI sessions with and without the skill, and with `--grade` grade and compare the arms; `rules` tests instruction rules from `agents/rule-evals/` with and without each rule. Results go to `~/.cache/dotfiles/skill-evals/`. Without a skill it lists cases. Development script, no alias; see [docs/agent-skills.md](agent-skills.md) |
 | `docs/writing-scripts.md` | Agent guide for writing scripts and commands: shared output style and keeping command help current. Linked from Rules |
-| `docs/` (other pages) | Detailed reference that would make the README too long: `audit-repo.md`, `prune-branches.md`, `package-managers.md`, `structure.md`, `agent-skills.md`, `agent-awake.md`, `cleanup.md`, `dotfiles-due.md`. The README keeps a summary of each and links to it; update both when behaviour changes |
+| `docs/` (other pages) | Detailed reference that would make the README too long: `audit-repo.md`, `prune-branches.md`, `package-managers.md`, `structure.md`, `agent-skills.md`, `agent-awake.md`, `cleanup.md`, `dotfiles-due.md`, `machine-events.md`. The README keeps a summary of each and links to it; update both when behaviour changes |
 | `scripts/lib/tool-updates.sh` | Shared custom update/sync routines for installed tools on either profile; standard Homebrew tools only need a Brewfile declaration |
 | `bash/aliases` | Shell aliases (sourced by zshrc) |
 | `bash/bashrc` | Bash config |
@@ -79,6 +79,7 @@ role, such as being sourced by other scripts.
 | `scripts/wipe-clean-preview.py` | Filters and previews wipe-clean's targets by age and size; unreadable metadata aborts cleanup |
 | `scripts/lib/command-line-tools.sh` | Command Line Tools check (via `brew doctor`) and update through Software Update; used by `update.sh` and `audit.sh` |
 | `scripts/lib/output.sh`, `scripts/lib/output.py` | Shared terminal output style and single-key y/N prompt for Bash and Python scripts; `scripts/tests/test_output.py` checks both print the same bytes. See [docs/writing-scripts.md](writing-scripts.md) |
+| `scripts/lib/machine_events.py` | General log of events on this Mac that other local apps may read, `~/.local/state/machine-events/events.jsonl`, and the only event types and fields it accepts. Any command can record to it; format in [docs/machine-events.md](machine-events.md) |
 | `scripts/lib/local_files.py` | The list of files the dotfiles keep on a Mac outside Git, with purpose, backup plan and short log names; read by `dotfiles-status` and checked by `test_repo_rules.py` |
 | `scripts/lib/codex_app_server.py` | Shared client for `codex app-server` (JSON-RPC over stdio), used by `codex-resume` and `clean-agents` |
 | `scripts/lib/chat_cleanup.py` | Plans and applies confirmed chat cleanup for `clean-agents`; keeps in-use, named, scheduled, pinned and subagent chats |

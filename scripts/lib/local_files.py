@@ -70,6 +70,7 @@ FILES = (
 
     LocalFile("~/.local/state/dotfiles/runs.jsonl", "state", "Maintenance runs for dotfiles-due",
               backup=True, tail="runs", xdg="XDG_STATE_HOME"),
+    LocalFile("~/.local/state/machine-events/events.jsonl", "state", "Machine events for local apps", tail="events"),
     LocalFile("~/.local/state/agent-sessions", "state", "Terminal agent sessions", xdg="XDG_STATE_HOME"),
     LocalFile("~/.local/state/dotfiles/copilot-preferences.json", "state", "Last synced Copilot preferences",
               recreate="dotfiles-update", xdg="XDG_STATE_HOME"),

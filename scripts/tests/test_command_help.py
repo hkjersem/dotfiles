@@ -428,7 +428,7 @@ zpty -d z
 
     def test_status_completes_log_names_after_tail_and_flags_elsewhere(self):
         self.assertEqual(self.complete(["dotfiles-status"], " --tail ")["dotfiles-status"],
-                         {"runs", "codex-resume", "agent-awake"})
+                         {"runs", "events", "codex-resume", "agent-awake"})
         self.assertEqual(self.complete(["dotfiles-status"], " --")["dotfiles-status"], {"--all", "--tail", "--help"})
 
     def test_pm_completes_package_scripts_without_running_project_commands(self):
