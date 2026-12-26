@@ -58,6 +58,29 @@ Claude Code findings, 2026-11-03, against Claude Code 2.1.312, its docs
   `claude agents --json` lists open sessions (interactive and background), and
   `claude attach <id>` opens a background session in a terminal.
 
+Claude limit findings, 2026-12-26, against Claude Code 2.1.355:
+
+- A weekly window never needs starting. It
+  [resets at a fixed time each week assigned to the account](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work),
+  whenever Claude is used, so `--start-weekly-window` has no Claude
+  counterpart. Only the 5-hour window starts with the first message.
+- Claude has banked resets, and
+  [some expire](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset).
+  They are shown in Settings > Usage in the apps and on the web. No supported
+  way for a script to list them was found;
+  [anthropics/claude-code#108851](https://github.com/anthropics/claude-code/issues/108851)
+  asks for one and is open without a maintainer reply. A third-party report says
+  the `get_usage` reply has a field for them that is always `null` (not checked
+  with a signed-in CLI).
+- `claude -p --input-format stream-json --output-format stream-json --verbose`
+  answers a `get_usage` control request without sending a prompt. It returned no
+  limits here because the CLI is not signed in on this Mac; the desktop app's
+  sign-in does not cover it. Limits need `claude auth login` first.
+- A usage-limit stop in a desktop Code tab transcript is an `assistant` record
+  with `isApiErrorMessage: true`, `error: "rate_limit"` and
+  `apiError: "usage_limit_reached"`. `quotaLimits.rateLimitType` names the limit
+  (`five_hour` seen) and `quotaLimits.resetsAt` is its reset in Unix seconds.
+
 Codex app-server access goes through the shared client
 `scripts/lib/codex_app_server.py`. Build the Codex backend on that client
 rather than on code inside `codex-resume.py`.
@@ -88,6 +111,8 @@ rather than on code inside `codex-resume.py`.
   wrapper is kept. (agreed)
 - 2026-11-04: Migration is done with commands the user pastes on each Mac, not
   with one-time code committed to the repository. (agreed)
+- 2026-12-26: Keep the `codex-resume` name for now; rename when there is a
+  Claude feature to ship with it. (agreed)
 - 2026-11-04: For Claude, leave open sessions to Claude's own wait and fill
   only the gaps above. (proposed)
 
@@ -95,9 +120,9 @@ rather than on code inside `codex-resume.py`.
 
 The owner will answer most of these when work starts.
 
-- How does a Claude transcript in `~/.claude/projects/` mark a usage-limit or
-  error stop, and its reset time? Needs a real example once the Claude
-  subscription is active again.
+- How do Claude transcripts mark a weekly-limit stop and other error stops? Only
+  a 5-hour stop has been seen.
+- Are banked Claude resets worth waiting for a supported way to list them?
 - Which Claude surfaces: CLI only, or also the Desktop Code tab and `--bg`
   sessions?
 - Which Claude gaps are worth closing? Proposed: 1–3 and 5.
