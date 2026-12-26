@@ -71,6 +71,8 @@ FILES = (
     LocalFile("~/.local/state/dotfiles/runs.jsonl", "state", "Maintenance runs for dotfiles-due",
               backup=True, tail="runs", xdg="XDG_STATE_HOME"),
     LocalFile("~/.local/state/agent-sessions", "state", "Terminal agent sessions", xdg="XDG_STATE_HOME"),
+    LocalFile("~/.local/state/dotfiles/copilot-preferences.json", "state", "Last synced Copilot preferences",
+              recreate="dotfiles-update", xdg="XDG_STATE_HOME"),
     LocalFile("~/Library/Application Support/codex-resume", "state", "codex-resume progress"),
     LocalFile("~/.local/share/dotfiles", "state", "Copilot homes and skills",
               recreate="dotfiles-update"),

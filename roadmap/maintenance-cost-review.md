@@ -75,6 +75,12 @@ should exist.
    `agents-md-repair` skill as an audit of the root `AGENTS.md`, which must
    fit the loading limits its Length section lists. Report their findings
    with the others; fixes happen only on request.
+   Check the file list in `scripts/lib/local_files.py` in both directions:
+   files the scripts write that it lacks, including paths built from
+   variables or outside the usual folders, and entries no script uses any
+   more. On each Mac reviewed, compare `dotfiles-status --all` with what is in
+   `~/.config/dotfiles`, `~/.local/state`, `~/.cache`, `~/Library/Logs` and
+   `~/Library/LaunchAgents`. Read names only, never file contents.
    Check run cadence with `dotfiles-due --all --json` on each Mac reviewed:
    new commands or skills that should have a cadence in the registry, items
    always overdue (lengthen the interval or drop the cadence) and items run

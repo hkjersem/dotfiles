@@ -47,7 +47,7 @@ HARDCODED_HOME = re.compile(r"/Users/[A-Za-z0-9._-]+")
 # Files the dotfiles keep on a Mac. Paths Python builds from parts are joined first; see joined_paths.
 LOCAL_FILE = re.compile(
     r"""(?:(?<=/)|^|(?<=["'=\s]))("""
-    r"""\.config/dotfiles/[\w.-]+|\.local/(?:state/[\w-]+|share/dotfiles)|\.cache/(?:dotfiles|agent-[\w-]+)"""
+    r"""\.config/dotfiles/[\w.-]+|\.local/(?:state/(?:dotfiles/)?[\w.-]+|share/dotfiles)|\.cache/(?:dotfiles|agent-[\w-]+)"""
     r"""|\.\w+_local(?:_\w+)?\b|Library/LaunchAgents/[\w.-]+|Library/Logs/[\w.-]+"""
     r"""|Library/Application\ Support/codex-resume|/var/log/[\w-]+\.log)""")
 # State that belongs to another tool, which clean-caches looks for.
@@ -82,6 +82,13 @@ def code_part(line):
 def joined_paths(line):
     """The line with paths built from parts written as one: "a" / "b" and "a", "b" become "a/b"."""
     return re.sub(r"""["']\s*[/,]\s*["']""", "/", line)
+
+
+def with_state_dir(text):
+    """The text with run_cadence's state_dir() written as its folder; agent-awake's function of that name is another."""
+    if not re.search(r"from (?:lib\.)?run_cadence import .*\bstate_dir\b", text):
+        return text
+    return re.sub(r"""\bstate_dir\(\)\s*/\s*(["'])""", r"\1~/.local/state/dotfiles/", text)
 
 
 def unregistered_local_files(line):
@@ -120,7 +127,9 @@ class RepoRulesTests(unittest.TestCase):
     def test_local_files_are_registered(self):
         missing = [f"{path}:{number}: {name}"
                    for path in repo_files("scripts/", "macos/", "zsh/", "bash/", "git/", ":(exclude)scripts/tests/*")
-                   for number, line in text_lines(path) for name in unregistered_local_files(line)]
+                   for number, line in enumerate(
+                       with_state_dir("\n".join(line for _, line in text_lines(path))).split("\n"), 1)
+                   for name in unregistered_local_files(line)]
         self.assert_no_violations(missing, "Add these files to scripts/lib/local_files.py")
 
     def test_shell_config_references_existing_repo_files(self):
@@ -294,6 +303,8 @@ class RuleCheckSelfTests(unittest.TestCase):
             'Path.home() / ".config" / "dotfiles" / "new-setting"': [".config/dotfiles/new-setting"],
             'os.path.join(home, ".config", "dotfiles", "new-setting")': [".config/dotfiles/new-setting"],
             'Path.home() / ".local/state" / "new-tool"': [".local/state/new-tool"],
+            "~/.local/state/dotfiles/new.json": [".local/state/dotfiles/new.json"],
+            'Path.home() / ".local/state" / "dotfiles" / "new.json"': [".local/state/dotfiles/new.json"],
             "LOG=/var/log/new-tool.log": ["/var/log/new-tool.log"],
             'Path.home() / "Library/Logs/new-tool.log"': ["Library/Logs/new-tool.log"],
             "source ~/.newrc_local": [".newrc_local"],
@@ -305,6 +316,11 @@ class RuleCheckSelfTests(unittest.TestCase):
         }.items():
             with self.subTest(line=line):
                 self.assertEqual(unregistered_local_files(line), expected)
+
+    def test_state_dir_is_expanded_only_where_it_means_the_dotfiles_folder(self):
+        use = 'return state_dir() / "new.json"'
+        self.assertIn("~/.local/state/dotfiles/new.json", with_state_dir(f"from run_cadence import state_dir\n{use}"))
+        self.assertEqual(with_state_dir(f"def state_dir():\n    pass\n{use}"), f"def state_dir():\n    pass\n{use}")
 
     def test_comments_are_ignored_but_code_is_not(self):
         self.assertEqual(code_part("  # declare -A old"), "")
