@@ -30,6 +30,18 @@ expect today, and lists changes worth adopting. It covers:
   records skill runs ([Run cadence](archive/run-cadence.md)), check whether Codex has
   gained a skill tool event; if so, propose replacing its `--done`-only
   recording with a hook.
+- **Model identifiers:** check the model IDs in machine-local Copilot defaults
+  (`~/.config/dotfiles/copilot-models.zsh`) and the pinned runner/grader models
+  used by skill evals against [supported Copilot models](https://docs.github.com/en/copilot/reference/ai-models/supported-models)
+  and the CLI's available model list. Check the loader and precedence in
+  `zsh/conf.d/agent-sessions.zsh`, its tests, the README instructions,
+  `docs/agent-skills.md`, `scripts/skill-evals.py` and this brief's eval
+  baselines. Distinguish retired IDs from supported models with newer
+  alternatives. For a pinned machine-local model, advance to the newest
+  supported minor or major version in the same family when its Copilot
+  per-token rates are the same or lower across input, cached input, cache writes
+  and output. Ask the owner first if any rate is higher or the pricing is not
+  directly comparable; leave `auto` and historical eval baselines unchanged.
 - **Agents:** which agents are in use. Add providers that we have adopted and
   remove providers that we no longer use. Include the GitHub Copilot app
   (`com.github.githubapp`): it shares `~/.copilot` session state, registers
