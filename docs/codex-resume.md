@@ -249,6 +249,15 @@ of a `codex-resume` reply, since Codex does not say who started it. A start is
 missed when the limits cannot be read, which is only logged, or when the app
 takes a message after `codex-resume` has stopped following it.
 
+Each `--recurring` check also records an event for each new banked reset, a
+usage-limit reset Codex saves for you to use later, and another when an unused
+one has 24 hours left. Each is recorded once, at the first check that sees it,
+so up to one interval late, or later if the Mac slept. A reset granted and used
+between two checks is missed, and nothing is recorded while recurring resumes
+are off. Unlike quota starts, a reset you already had at the first check is
+recorded too. If the resets cannot be read, the log says so once until it works
+again.
+
 ## Requirements and logs
 
 A scheduled resume prevents idle sleep while it waits, through `caffeinate -i`;

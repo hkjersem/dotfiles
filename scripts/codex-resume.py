@@ -94,6 +94,10 @@ When a message the app took starts a new 5-hour or weekly usage window, that is
 recorded as an event in ~/.local/state/machine-events/events.jsonl, which Local
 Relay reads; see docs/machine-events.md. The limits do not say who started a
 window, so one that began within a minute of the reply counts as started by it.
+Each recurring check also records banked resets, the usage-limit resets Codex
+saves to use later: one event when a new one is found and one from 24 hours
+before it expires. Which were recorded is kept in banked-resets.json next to
+recurring.json. A failed read is logged once until a read works again.
 
 --list shows your unarchived chats on this Mac from the Codex app's sidebar
 catalogue, plus new chats it has not caught up with (such as one whose first
@@ -211,6 +215,8 @@ QUOTA_READ_SECONDS = 15
 QUOTA_RESET_DRIFT = timedelta(seconds=5)
 # Two runs can see the same window start; two real starts are further apart than this.
 QUOTA_SAME_START = timedelta(minutes=5)
+# An unused banked reset is recorded as expiring from this long before it does.
+BANKED_RESET_WARNING = timedelta(hours=24)
 DEFAULT_MESSAGE = "continue"
 WEEKLY_MESSAGE = "What’s next? Reply briefly with suggestions only. Don’t take any actions."
 STATUS_LABEL_WIDTH = 12
@@ -853,6 +859,81 @@ def record_quota_starts(taken):
                       flush=True)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"{stamp()}Could not record whether a new quota started: {error}", file=sys.stderr, flush=True)
+
+
+def banked_resets_path():
+    return RECURRING_STATE_PATH.with_name("banked-resets.json")
+
+
+def banked_resets():
+    """The banked resets Codex lists, by id, each with when it was granted, when it expires (None if never) and
+    whether it is unused."""
+    summary = app_server_request("account/rateLimits/read").get("rateLimitResetCredits")
+    if summary is None:
+        raise RuntimeError("Codex did not report them")
+    if summary["availableCount"] and not summary.get("credits"):
+        raise RuntimeError("Codex reported how many there are but no details")
+
+    def moment(stamp):
+        return None if stamp is None else datetime.fromtimestamp(stamp).astimezone()
+
+    return {credit["id"]: {"granted": moment(credit["grantedAt"]) or local_now(),
+                           "expires": moment(credit.get("expiresAt")), "unused": credit["status"] == "available"}
+            for credit in summary.get("credits") or []}
+
+
+def save_banked_resets(state):
+    temporary = banked_resets_path().with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, indent=1))
+    temporary.replace(banked_resets_path())
+
+
+def record_banked_resets(now):
+    """Record an event for each new banked reset and each unused one that expires soon, once per reset. A failure
+    is logged once until a read works again, and never affects the resumes."""
+    try:
+        try:
+            state = json.loads(banked_resets_path().read_text())
+        except FileNotFoundError:
+            state = {"recorded": {}, "failed": False}
+        recorded = state["recorded"]
+        try:
+            resets = banked_resets()
+        except (RuntimeError, KeyError, TypeError, AttributeError, ValueError, OverflowError) as error:
+            if not state["failed"]:
+                save_banked_resets({**state, "failed": True})
+                print(f"{log_stamp()}Could not read the banked resets: {error}", file=sys.stderr, flush=True)
+            return
+        # An expired reset cannot come back, so its record can go once Codex no longer lists it.
+        kept = {reset: entry for reset, entry in recorded.items() if reset in resets or entry["expires"] is None
+                or datetime.fromisoformat(entry["expires"]) > now}
+        if state["failed"] or kept != recorded:
+            state = {"recorded": kept, "failed": False}
+            save_banked_resets(state)
+        for reset, details in resets.items():
+            granted, expires = details["granted"], details["expires"]
+            shown = "does not expire" if expires is None else f"expires {format_time(expires)}"
+            events = [("codex.reset.banked", granted, f"Codex banked a new reset, which {shown}.")]
+            if details["unused"] and expires is not None and expires - BANKED_RESET_WARNING <= now < expires:
+                events.append(("codex.reset.expiring", max(granted, expires - BANKED_RESET_WARNING),
+                               f"A banked reset {shown}."))
+            for event_type, at, message in events:
+                entry = state["recorded"].get(reset, {"events": []})
+                if event_type in entry["events"]:
+                    continue
+                # Saved first, so a record that cannot be saved never repeats the event at every check.
+                before = state
+                state = {**state, "recorded": {**state["recorded"], reset: {
+                    "expires": expires and expires.isoformat(), "events": [*entry["events"], event_type]}}}
+                save_banked_resets(state)
+                try:
+                    machine_events.record(event_type, at, {"expires_at": expires}, None)
+                except (OSError, ValueError):
+                    save_banked_resets(before)
+                    raise
+                print(f"{log_stamp()}{message}", flush=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"{log_stamp()}Could not record the banked resets: {error}", file=sys.stderr, flush=True)
 
 
 def start_window_skip_reason(now=None):
@@ -1596,6 +1677,7 @@ def recurring_check(now=None, morning=None, start_weekly_window=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        record_banked_resets(now or local_now())
         check_stuck_chats(now or datetime.now().astimezone(), morning, start_weekly_window)
 
 

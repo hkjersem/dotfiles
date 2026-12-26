@@ -65,6 +65,8 @@ don't know by `title`, so they need no change first.
 |---|---|---|---|
 | `codex.quota.5h.started` | `codex-resume` | A message started a new 5-hour Codex quota | `resets_at`: when it resets, in UTC |
 | `codex.quota.weekly.started` | `codex-resume` | A message started a new weekly Codex quota | `resets_at`: when it resets, in UTC |
+| `codex.reset.banked` | `codex-resume` | Codex granted a banked reset; `time` is when | `expires_at`: when it expires, in UTC, or `null` if it doesn't |
+| `codex.reset.expiring` | `codex-resume` | An unused banked reset has 24 hours left; `time` is when that began, or the grant if later | `expires_at`: when it expires, in UTC |
 
-[codex-resume](codex-resume.md#machine-events) explains when quota starts are
+[codex-resume](codex-resume.md#machine-events) explains when these are
 recorded and when they are missed.

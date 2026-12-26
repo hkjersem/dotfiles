@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from typing import Optional
 import uuid
 
 VERSION = 1
@@ -20,6 +21,8 @@ VERSION = 1
 TYPES = {
     "codex.quota.5h.started": ("codex-resume", "New 5-hour Codex quota started", {"resets_at": datetime}),
     "codex.quota.weekly.started": ("codex-resume", "New weekly Codex quota started", {"resets_at": datetime}),
+    "codex.reset.banked": ("codex-resume", "New banked Codex reset", {"expires_at": Optional[datetime]}),
+    "codex.reset.expiring": ("codex-resume", "Banked Codex reset expires soon", {"expires_at": datetime}),
 }
 
 
@@ -35,8 +38,10 @@ def utc(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def encode(kind: type, value) -> object:
-    if kind is datetime and isinstance(value, datetime):
+def encode(kind, value) -> object:
+    if value is None and kind == Optional[datetime]:
+        return None
+    if isinstance(value, datetime):
         return utc(value)
     raise ValueError(f"unexpected event data of type {type(value).__name__}")
 
@@ -55,9 +60,10 @@ def recorded(handle, event_type: str, time: datetime, within: timedelta) -> bool
     return False
 
 
-def record(event_type: str, time: datetime, data: dict, unless_within: timedelta) -> bool:
+def record(event_type: str, time: datetime, data: dict, unless_within: Optional[timedelta]) -> bool:
     """Append one event that happened at time. False when the log already has one of its type within
-    unless_within of it, as when two runs saw the same event. Raises ValueError for anything TYPES does not
+    unless_within of it, as when two runs saw the same event; None always appends, for a caller that keeps
+    track itself. Raises ValueError for anything TYPES does not
     allow, and OSError when the log cannot be written."""
     if event_type not in TYPES:
         raise ValueError(f"unknown event type: {event_type}")
@@ -72,7 +78,7 @@ def record(event_type: str, time: datetime, data: dict, unless_within: timedelta
     with os.fdopen(descriptor, "r+b") as handle:
         # Locked on the log itself, so the folder holds nothing but the log.
         fcntl.flock(handle, fcntl.LOCK_EX)
-        if recorded(handle, event_type, time, unless_within):
+        if unless_within is not None and recorded(handle, event_type, time, unless_within):
             return False
         prefix = b""
         if handle.seek(0, os.SEEK_END):

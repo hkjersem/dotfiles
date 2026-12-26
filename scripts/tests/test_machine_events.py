@@ -59,6 +59,13 @@ class MachineEventsTests(unittest.TestCase):
                 self.record(kind, data=data)
         self.assertFalse(self.log.exists())
 
+    def test_only_a_banked_reset_may_lack_an_expiry(self):
+        self.assertTrue(machine_events.record("codex.reset.banked", START, {"expires_at": None}, None))
+        self.assertEqual(self.events()[0]["data"], {"expires_at": None})
+        for kind, field in (("codex.reset.expiring", "expires_at"), ("codex.quota.5h.started", "resets_at")):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                machine_events.record(kind, START, {field: None}, None)
+
     def test_a_truncated_last_line_does_not_swallow_the_next_event(self):
         self.record()
         with self.log.open("a") as log:

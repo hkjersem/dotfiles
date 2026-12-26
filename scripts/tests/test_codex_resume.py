@@ -1,7 +1,7 @@
 """Offline regression tests for codex-resume scheduling."""
 
 from datetime import datetime, timedelta, timezone
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 import importlib.util
 import fcntl
 import io
@@ -73,6 +73,7 @@ def local_zone(name):
 
 REAL_APP_SERVER_REQUEST = codex_resume.app_server_request
 REAL_RECORD_QUOTA_STARTS = codex_resume.record_quota_starts
+REAL_RECORD_BANKED_RESETS = codex_resume.record_banked_resets
 REAL_OPEN_APP = codex_resume.open_app
 REAL_OPEN_CHAT = codex_resume.open_chat
 
@@ -106,6 +107,10 @@ class CodexResumeTests(unittest.TestCase):
         chat = patch.object(codex_resume, "open_chat")
         self.open_chat = chat.start()
         self.addCleanup(chat.stop)
+        # Every recurring check reads the banked resets; tests of those events use the real one.
+        banked = patch.object(codex_resume, "record_banked_resets")
+        self.record_banked_resets = banked.start()
+        self.addCleanup(banked.stop)
         # Following a taken message would read the usage limits; tests of the quota events use the real one.
         starts = patch.object(codex_resume, "record_quota_starts")
         self.record_quota_starts = starts.start()
@@ -2927,6 +2932,92 @@ class CodexResumeTests(unittest.TestCase):
         self.watch(self.entries("a", "b"), lambda chat, item: chat["id"] == "b")
         (taken,), _ = self.record_quota_starts.call_args
         self.assertEqual([entry["chat"]["id"] for entry in taken], ["a"])
+
+    # 04.01.2027 kl. 19.12 and 03.02.2027 kl. 19.12 in Oslo.
+    GRANTED, EXPIRES = 1799086320, 1801678320
+
+    def credit(self, name="secret-reset-id", expires=EXPIRES, status="available", granted=GRANTED):
+        return {"id": name, "grantedAt": granted, "expiresAt": expires, "status": status,
+                "resetType": "codexRateLimits", "title": "Secret title", "description": "Secret text"}
+
+    def banked_events(self, *checks, breaks=None):
+        """Run one check per (time, credits, summary or error to answer with); return each check's new events."""
+        found = []
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.dict(os.environ, {"DOTFILES_STATE_HOME": folder}),
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume, "log_stamp", return_value="[t] "),
+              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
+            log = Path(folder) / "machine-events/events.jsonl"
+            for number, (at, answer) in enumerate(checks):
+                if isinstance(answer, list):
+                    answer = {"availableCount": len(answer), "credits": answer}
+                reply = answer if isinstance(answer, Exception) else [{"rateLimitResetCredits": answer}]
+                failing = (patch.object(codex_resume.machine_events, "record", side_effect=OSError("disk is full"))
+                           if number == breaks else nullcontext())
+                before = log.read_text() if log.exists() else ""
+                with patch.object(codex_resume, "app_server_request", side_effect=reply) as request, failing:
+                    REAL_RECORD_BANKED_RESETS(datetime.fromisoformat(at))
+                request.assert_called_once_with("account/rateLimits/read")
+                self.logged = log.read_text() if log.exists() else ""
+                found.append([(event["type"], event["time"], event["data"]["expires_at"])
+                              for event in map(json.loads, self.logged[len(before):].splitlines())])
+        self.printed, self.errors = output.getvalue(), errors.getvalue()
+        return found
+
+    BANKED = ("codex.reset.banked", "2027-01-04T18:12:00Z", "2027-02-03T18:12:00Z")
+    EXPIRING = ("codex.reset.expiring", "2027-02-02T18:12:00Z", "2027-02-03T18:12:00Z")
+
+    def test_a_banked_reset_is_recorded_once_when_granted_and_once_a_day_before_it_expires(self):
+        self.assertEqual(self.banked_events(
+            ("2027-01-04T19:00:00+01:00", []),
+            ("2027-01-04T19:15:00+01:00", [self.credit()]),
+            ("2027-01-04T19:30:00+01:00", [self.credit()]),
+            ("2027-02-02T19:11:00+01:00", [self.credit()]),
+            ("2027-02-02T19:26:00+01:00", [self.credit()]),
+            ("2027-02-02T19:41:00+01:00", [self.credit()]),
+        ), [[], [self.BANKED], [], [], [self.EXPIRING], []])
+        self.assertNotIn("ecret", self.logged)
+        self.assertEqual(self.printed, "[t] Codex banked a new reset, which expires 03.02.2027 kl. 19.12.\n"
+                                       "[t] A banked reset expires 03.02.2027 kl. 19.12.\n")
+        self.assertEqual(self.errors, "")
+
+    def test_resets_granted_at_the_same_moment_are_each_recorded(self):
+        self.assertEqual(self.banked_events(
+            ("2027-01-04T19:15:00+01:00", [self.credit("a"), self.credit("b")])), [[self.BANKED] * 2])
+
+    def test_used_expired_and_lasting_resets_get_no_expiry_warning(self):
+        for name, at, credit in (("used", "2027-02-02T20:00:00+01:00", self.credit(status="redeemed")),
+                                 ("expired", "2027-02-03T19:12:00+01:00", self.credit()),
+                                 ("lasting", "2027-02-02T20:00:00+01:00", self.credit(expires=None))):
+            with self.subTest(name):
+                self.assertEqual([[event[0] for event in check] for check in self.banked_events((at, [credit]))],
+                                 [["codex.reset.banked"]])
+
+    def test_a_reset_missing_from_one_answer_is_not_recorded_again(self):
+        at = "2027-01-04T19:15:00+01:00"
+        self.assertEqual(self.banked_events((at, [self.credit()]), (at, []), (at, [self.credit()])),
+                         [[self.BANKED], [], []])
+
+    def test_unreadable_banked_resets_are_logged_once_until_a_read_works(self):
+        at = "2027-01-04T19:15:00+01:00"
+        down = RuntimeError("app server is down")
+        self.assertEqual(self.banked_events(
+            (at, down), (at, down), (at, []), (at, {"availableCount": 1, "credits": None}), (at, None),
+            (at, [self.credit()])), [[], [], [], [], [], [self.BANKED]])
+        self.assertEqual(self.errors, "[t] Could not read the banked resets: app server is down\n"
+                                      "[t] Could not read the banked resets: "
+                                      "Codex reported how many there are but no details\n")
+
+    def test_a_banked_reset_that_could_not_be_logged_is_recorded_at_the_next_check(self):
+        at = "2027-01-04T19:15:00+01:00"
+        self.assertEqual(self.banked_events((at, [self.credit()]), (at, [self.credit()]), breaks=0),
+                         [[], [self.BANKED]])
+        self.assertEqual(self.errors, "[t] Could not record the banked resets: disk is full\n")
+
+    def test_every_recurring_check_looks_for_banked_resets(self):
+        self.recurring([])
+        self.record_banked_resets.assert_called_once_with(datetime.fromisoformat("2026-10-21T10:00:00+02:00"))
 
 
 if __name__ == "__main__":
