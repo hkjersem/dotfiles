@@ -202,7 +202,8 @@ COMMANDS = (
             "Opt-in per Mac. Installation adds agent hooks and a root helper; requires sudo.",
             ("agent-awake --status", "agent-awake --install"), True),
     Command("codex-resume", "agents", "Send or schedule a message to a Codex desktop chat",
-            "Can start agent work. Scheduled and recurring runs create user LaunchAgents.",
+            "Can start agent work. Scheduled and recurring runs create user LaunchAgents. "
+            "--start-weekly-window can message an idle chat.",
             ("codex-resume --limits", "codex-resume --time 15:30"), True,
             agent_run="python3 ~/.dotfiles/scripts/codex-resume.py",
             agent_reference="references/codex-resume.md"),

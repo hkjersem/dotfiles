@@ -27,6 +27,7 @@ directory or from which chat was active last.
 | When the used-up limit resets | `--reset`, or `--reset 30` to also check every 30 minutes and send early |
 | Only to start a new 5-hour window | add `--start-window` to `--now` or `--time` |
 | Keep resuming chats a usage limit stopped | `--recurring MINUTES` (at least 5), or `--recurring off` |
+| Start each unused week even when no chats wait | add `--start-weekly-window` to `--recurring MINUTES` |
 | A message other than `continue` | add `--message "TEXT"` (one line, not starting with `/`) |
 
 Only one resume can be scheduled. Before `--time` or `--reset`, run
@@ -38,6 +39,12 @@ limits.
 Mac that a usage limit stopped, in any project, until `--recurring off`. Say
 so before enabling it. It runs alongside a scheduled resume, and `--cancel`
 leaves it alone.
+
+With `--start-weekly-window`, the check also asks the latest local chat for
+suggestions when the weekly allowance is unused and no chat is waiting,
+running or queued. Only add this when requested. Reconfiguring replaces the
+recurring options, so keep the existing interval and `--morning` time when
+adding the flag.
 
 ## Report
 

@@ -125,6 +125,10 @@ modification in the last eight days, even when the catalogue date is stale.
 The `--status` list groups chats by continuation time, earliest first, with
 the most recently stopped first within each window and unplanned chats last.
 
+Add `--start-weekly-window` to `--recurring` to start an unused week even
+when no chats are waiting. Once local chats are idle and their queues empty,
+it asks the most recently active chat for suggestions only.
+
 ```sh
 codex-resume --time 15.03 --chat "explore pwa"
 codex-resume --reset 30 --project local-relay --message "Carry on with the plan"

@@ -69,6 +69,8 @@ server_overloaded ("Selected model is at capacity") or a failed connection, gets
 continue at the next check once the limits allow use, outside the windows, tiers
 and caps, and again after each later such stop, until it has failed for 24
 hours. A server error is retried at most three times in a row.
+With --start-weekly-window, the check asks the latest local chat for suggestions
+to start an unused week when no chats are waiting, running or queued.
 --recurring off removes it; --cancel leaves it alone.
 
 A scheduled resume is a user LaunchAgent that starts immediately under
@@ -192,7 +194,10 @@ FIVE_HOUR_MINUTES = 300
 WEEKLY_MINUTES = 10080
 # An unused window may report 0% with a reset a full window ahead; allow for clock and rounding drift.
 IDLE_WINDOW_TOLERANCE_SECONDS = 120
+QUOTA_READ_SECONDS = 15
+QUOTA_RESET_DRIFT = timedelta(seconds=5)
 DEFAULT_MESSAGE = "continue"
+WEEKLY_MESSAGE = "What’s next? Reply briefly with suggestions only. Don’t take any actions."
 STATUS_LABEL_WIDTH = 12
 # The app checks the queue every ten seconds and sends to a chat once it is not busy and loaded.
 QUEUE_PICKUP_SECONDS = 120
@@ -249,7 +254,7 @@ def format_time(moment):
     return moment.strftime("%d.%m.%Y kl. %H.%M")
 
 
-def load_chats():
+def load_chats(*, require_threads=False):
     # The app's sidebar catalogue: unarchived chats on this Mac, without those on Macs it reaches remotely.
     query = """
         SELECT c.thread_id, c.display_title, c.cwd,
@@ -272,7 +277,12 @@ def load_chats():
     except sqlite3.Error as error:
         raise RuntimeError(f"Could not read Codex chats from {path}: {error}") from error
     names = chat_names()
-    rows += [row for row in uncatalogued_chats() if row[0] not in catalogued]
+    threads = uncatalogued_chats(required=require_threads)
+    if require_threads:
+        # The sidebar can lag behind archiving. The queue API rejects archived threads.
+        active = {row[0] for row in threads}
+        rows = [row for row in rows if row[0] in active]
+    rows += [row for row in threads if row[0] not in catalogued]
     rows.sort(key=lambda row: row[3], reverse=True)
     return [
         {
@@ -285,7 +295,7 @@ def load_chats():
     ]
 
 
-def uncatalogued_chats():
+def uncatalogued_chats(*, required=False):
     """Chats on this Mac from Codex's thread records. The app adds a new chat to its catalogue late, and
     not at all while a usage limit stops its first turn, but shows it in the sidebar from the start."""
     # Subagent, guardian and review threads store JSON in source; threads without a message are not shown.
@@ -298,6 +308,8 @@ def uncatalogued_chats():
     """
     path = thread_database()
     if path is None:
+        if required:
+            raise RuntimeError("Cannot check for new Codex chats without the thread database.")
         return []
     try:
         connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
@@ -305,7 +317,9 @@ def uncatalogued_chats():
             return connection.execute(query).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        if required:
+            raise RuntimeError(f"Could not check for new Codex chats: {error}") from error
         return []
 
 
@@ -636,12 +650,13 @@ def resume_through_queue(chat, message, stamp=lambda: ""):
         watch_queued([entry])
 
 
-def queue_message(chat, message, stamp):
+def queue_message(chat, message, stamp, *, only_idle=False):
     """Queue the message for the app to send in the chat; return what watch_queued follows, or None when there
     is nothing to follow. NotQueuedError means nothing was queued."""
     busy = replying(chat)
-    if busy and message is None:
-        print(f"{stamp()}Codex is already replying in chat {chat_label(chat)}; not sending '{DEFAULT_MESSAGE}'.",
+    if busy and (message is None or only_idle):
+        reason = "the weekly question" if only_idle else f"'{DEFAULT_MESSAGE}'"
+        print(f"{stamp()}Codex is already replying in chat {chat_label(chat)}; not sending {reason}.",
               flush=True)
         return None
     path = chat_log(chat)
@@ -743,11 +758,17 @@ def watch_queued(entries, left=None):
         raise RuntimeError(" ".join(unknown))
 
 
-def usage_limits():
-    limits = app_server_request("account/rateLimits/read").get("rateLimits") or {}
+def usage_limits(*, for_weekly_start=False):
+    result = app_server_request("account/rateLimits/read")
+    if for_weekly_start and result.get("ordinaryUsageAllowed") is False:
+        return []
+    limits = result.get("rateLimits") or {}
     windows = []
     for key in ("primary", "secondary"):
         window = limits.get(key)
+        if for_weekly_start and (not window or type(window.get("usedPercent")) not in (int, float)
+                                 or not 0 <= window["usedPercent"] < 100):
+            return []
         if not window or window.get("resetsAt") is None:
             continue
         minutes = window.get("windowDurationMins")
@@ -973,11 +994,13 @@ def retry_chats(now=None, resumed=None):
 
 def resume_retries(state, now, queued):
     """Queue continue in each chat a temporary error stopped, without waiting for a window or tier, once the
-    usage limits allow it; the queued messages are added to queued for following."""
+    usage limits allow it. Return whether any retries were waiting, even if none could be queued."""
     resumed = state["resumed"]
     chats = retry_chats(now, resumed)
-    if not chats or not usage_allowed():
-        return
+    if not chats:
+        return False
+    if not usage_allowed():
+        return True
     for chat in chats:
         print(f"{log_stamp()}Chat {chat_label(chat)} stopped with a temporary error ({RETRY_ERRORS[chat['reason']]}) "
               f"{format_time(chat['stopped'].astimezone())}; resuming it.", flush=True)
@@ -996,6 +1019,7 @@ def resume_retries(state, now, queued):
             continue
         if entry is not None:
             queued.append(entry)
+    return True
 
 
 def title_parts(name):
@@ -1396,18 +1420,23 @@ def load_recurring_state():
         checked = datetime.fromisoformat(state["checked"]) if state.get("checked") is not None else None
         weekly_reset = (datetime.fromisoformat(state["weekly_reset"]) if state.get("weekly_reset") is not None
                         else None)
+        prompt_until = state.get("weekly_prompt_until")
+        if prompt_until is not None:
+            prompt_until = datetime.fromisoformat(prompt_until)
         if any(at.tzinfo is None for at in [*resumed.values(), *sends, *passed.values(),
                                             *[clock["since"] for clock in unattended.values()],
                                             *[record["queued_at"] for record in unopened],
                                             *([checked] if checked else []),
                                             *([weekly_reset] if weekly_reset else []),
+                                            *([prompt_until] if prompt_until else []),
                                             *([window["start"]] if window else []),
                                             *([window["end"]] if window and "end" in window else [])]):
             raise ValueError("a time has no time zone")
     except (KeyError, AttributeError, TypeError, ValueError) as error:
         raise RuntimeError(f"unexpected contents in {RECURRING_STATE_PATH} ({error}); fix or delete it") from None
     return {**state, "resumed": resumed, "sends": sends, "window": window, "passed": passed, "tiers": tiers,
-            "unattended": unattended, "held": held, "weekly_reset": weekly_reset, "unopened": unopened}
+            "unattended": unattended, "held": held, "weekly_reset": weekly_reset, "unopened": unopened,
+            "weekly_prompt_until": prompt_until}
 
 
 def save_recurring_state(state):
@@ -1421,6 +1450,7 @@ def save_recurring_state(state):
          "passed": {chat: at.isoformat() for chat, at in state.get("passed", {}).items()},
          "held": sorted(state.get("held", [])),
          "weekly_reset": state.get("weekly_reset") and state["weekly_reset"].isoformat(),
+         "weekly_prompt_until": state.get("weekly_prompt_until") and state["weekly_prompt_until"].isoformat(),
          "unopened": [{**record, "queued_at": record["queued_at"].isoformat()}
                       for record in state.get("unopened", [])],
          "unattended": {chat: {**clock, "since": clock["since"].isoformat()}
@@ -1485,7 +1515,7 @@ def local_now():
     return datetime.now().astimezone()
 
 
-def recurring_check(now=None, morning=None):
+def recurring_check(now=None, morning=None, start_weekly_window=False):
     """Queue continue to chats stuck at a usage limit once the limits allow it, as plan_resumes decides; each
     chat once per limit stop. Returns without checking while another check runs."""
     RECURRING_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1494,7 +1524,7 @@ def recurring_check(now=None, morning=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        check_stuck_chats(now or datetime.now().astimezone(), morning)
+        check_stuck_chats(now or datetime.now().astimezone(), morning, start_weekly_window)
 
 
 def rename_chat(chat, name, failure):
@@ -1601,7 +1631,87 @@ def limits_forecast(windows, morning, weekly_reset=None, now=None):
             "weekly_reset": used_up_weekly_reset(windows, weekly_reset, now)}
 
 
-def check_stuck_chats(now, morning=None):
+def recurring_limits(state, *, for_weekly_start=False):
+    """Once use is confirmed, a later unused week can be a genuine early reset."""
+    windows = usage_limits(for_weekly_start=for_weekly_start)
+    if any(window["minutes"] == WEEKLY_MINUTES and window["used"] > 0 for window in windows):
+        state["weekly_prompt_until"] = None
+    return windows
+
+
+def unused_week(windows, now):
+    """An unused weekly allowance reports zero use and a reset a full week ahead."""
+    if {window["minutes"] for window in windows} != {FIVE_HOUR_MINUTES, WEEKLY_MINUTES}:
+        return None
+    weekly = next(window for window in windows if window["minutes"] == WEEKLY_MINUTES)
+    expected = now + timedelta(minutes=WEEKLY_MINUTES)
+    if weekly["used"] == 0 and abs(weekly["resets"] - expected) <= timedelta(seconds=IDLE_WINDOW_TOLERANCE_SECONDS):
+        return weekly["resets"]
+    return None
+
+
+def idle_weekly_chat(now):
+    """Use the latest local chat only when no local chat is busy or has a pending submission."""
+    chats = load_chats(require_threads=True)
+    if not chats:
+        return None
+    with codex_app_server.AppServer("codex-resume") as server:
+        for chat in chats:
+            page = server.request("thread/queue/list", {"threadId": chat["id"]})
+            if page.get("data") != [] or page.get("nextCursor"):
+                return None
+    for chat in chats:
+        path = chat_log(chat)
+        if path is None:
+            if chat == chats[0] or chat["updated"] >= now - RECURRING_SCAN:
+                return None
+            continue
+        events = turn_events(path)
+        if not events or events[-1]["type"] == "task_started":
+            return None
+    return chats[0]
+
+
+def start_idle_week(state, queued):
+    """A running week may still round to 0%. Only an unused week's reset moves with the clock."""
+    now = local_now()
+    windows = recurring_limits(state, for_weekly_start=True)
+    first = unused_week(windows, now)
+    until = state.get("weekly_prompt_until")
+    if first is None or (until and now < until):
+        return
+    time.sleep(QUOTA_READ_SECONDS)
+    checked = local_now()
+    if stuck_chats(checked, state["resumed"]) or retry_chats(checked, state["resumed"]):
+        return
+    chat = idle_weekly_chat(checked)
+    if chat is None:
+        return
+    checked = local_now()
+    second = unused_week(usage_limits(for_weekly_start=True), checked)
+    if second is None:
+        return
+    reset_shift = second - first
+    elapsed = checked - now
+    if reset_shift <= QUOTA_RESET_DRIFT or abs(reset_shift - elapsed) > QUOTA_RESET_DRIFT:
+        return
+    # Reserve the attempt before delivery. Only a definite refusal allows another try.
+    state["weekly_prompt_until"] = second
+    save_recurring_state(state)
+    print(f"{log_stamp()}No chats are waiting or running. Asking chat {chat_label(chat)} for suggestions "
+          "to start the weekly window.", flush=True)
+    try:
+        entry = queue_message(chat, WEEKLY_MESSAGE, log_stamp, only_idle=True)
+    except NotQueuedError:
+        state["weekly_prompt_until"] = until
+        raise
+    if entry is None:
+        state["weekly_prompt_until"] = until
+    else:
+        queued.append(entry)
+
+
+def check_stuck_chats(now, morning=None, start_weekly_window=False):
     state = load_recurring_state()
     resumed = {chat: at for chat, at in state["resumed"].items() if at >= now - RECURRING_SCAN}
     sends = [at for at in state["sends"] if at >= now - RECURRING_PERIOD]
@@ -1615,14 +1725,16 @@ def check_stuck_chats(now, morning=None):
     queued, dropped = unopened_entries(state["unopened"], now)
     left, followed = [], list(dropped)
     try:
-        resume_retries(state, now, queued)
+        retries = resume_retries(state, now, queued)
         waiting = with_chat_tiers(stuck_chats(now, resumed), state["passed"], state["tiers"])
         stuck = {chat["id"] for chat in waiting}
         state["tiers"] = remember_chat_tiers(waiting)
         if not waiting:
             state["unattended"] = {}
+            if start_weekly_window and not retries and not state["unopened"]:
+                start_idle_week(state, queued)
             return
-        forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"), now)
+        forecast = limits_forecast(recurring_limits(state), morning, state.get("weekly_reset"), now)
         state["weekly_reset"] = forecast["weekly_reset"]
         limit_end = forecast["limit_end"]
         previous_window = align_limit_window(previous_window, limit_end, now)
@@ -1653,7 +1765,7 @@ def check_stuck_chats(now, morning=None):
             state["tiers"] = remember_chat_tiers(waiting)
             # A failed read leaves the ~ marks alone rather than forecasting from the limits before the wait.
             forecast = None
-            forecast = limits_forecast(usage_limits(), morning, state.get("weekly_reset"), now)
+            forecast = limits_forecast(recurring_limits(state), morning, state.get("weekly_reset"), now)
             state["weekly_reset"] = forecast["weekly_reset"]
             limit_end = forecast["limit_end"]
             previous_window = align_limit_window(previous_window, limit_end, now)
@@ -1762,7 +1874,7 @@ def install_agent(plist, path):
         raise
 
 
-def set_up_recurring(minutes, morning=None):
+def set_up_recurring(minutes, morning=None, start_weekly_window=False):
     if RECURRING_STATE_PATH.exists():
         with RECURRING_STATE_PATH.with_suffix(".lock").open("w") as lock:
             try:
@@ -1776,13 +1888,17 @@ def set_up_recurring(minutes, morning=None):
     install_agent({
         "Label": RECURRING_LABEL,
         "ProgramArguments": [sys.executable, str(SCRIPT_PATH), "--recurring-check",
-                             *(["--morning", morning] if morning else [])],
+                             *(["--morning", morning] if morning else []),
+                             *(["--start-weekly-window"] if start_weekly_window else [])],
         "StartInterval": minutes * 60,
         "RunAtLoad": True,
         "StandardOutPath": str(LOG_PATH),
         "StandardErrorPath": str(LOG_PATH),
     }, RECURRING_PLIST_PATH)
     print(recurring_summary(minutes))
+    if start_weekly_window:
+        print(f"When no chats are waiting or running, start an unused week in the latest local chat "
+              f"with “{WEEKLY_MESSAGE}”")
     if morning:
         print(night_summary(morning))
 
@@ -1803,14 +1919,15 @@ def night_summary(morning):
             f"at about {end:%H.%M}.")
 
 
-def recurring_morning():
-    """The morning time the recurring check plans nights around, or None."""
+def recurring_options():
+    """The morning time and weekly start setting of the installed job."""
     try:
         with RECURRING_PLIST_PATH.open("rb") as agent_file:
             arguments = plistlib.load(agent_file).get("ProgramArguments", [])
     except FileNotFoundError:
-        return None
-    return arguments[arguments.index("--morning") + 1] if "--morning" in arguments else None
+        arguments = []
+    morning = arguments[arguments.index("--morning") + 1] if "--morning" in arguments else None
+    return morning, "--start-weekly-window" in arguments
 
 
 def schedule(scheduled, message=None, chat=None, project=None, start_window=False, every=None, used_up=()):
@@ -1876,7 +1993,8 @@ def status():
         print_field("Sends", f"{DEFAULT_MESSAGE} to up to {RECURRING_CHATS} stopped chats per Codex usage window, newest "
                     f"first, once the usage limits allow; one tier per window, with each leading "
                     f"{TIER_MARKER} placing a chat in a later tier")
-        morning = recurring_morning()
+        morning, start_weekly_window = recurring_options()
+        print_field("Start week", "ask the latest local chat for suggestions when idle" if start_weekly_window else "off")
         if morning:
             print_field("Mornings", f"{morning}. {night_summary(morning)}")
         try:
@@ -1977,6 +2095,11 @@ def argument_parser():
     )
     actions.add_argument("--recurring-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
+        "--start-weekly-window", action="store_true",
+        help="with --recurring, start an unused weekly window by asking the latest local chat for suggestions "
+             "when no chats are waiting, running or queued",
+    )
+    parser.add_argument(
         "--morning", metavar="HH:MM",
         help="with --recurring, plan nights around this time: from ten hours before it, chats go in an early "
              "window and one starting five hours before it, so a new window is free then",
@@ -2026,6 +2149,9 @@ def main(arguments):
         parser.error("use either --chat or --project, not both")
     if options.start_window and not (options.time or options.now or options.scheduled):
         parser.error("--start-window requires --time or --now")
+    recurring_enabled = options.recurring_check or options.recurring not in (None, "off")
+    if options.start_weekly_window and not recurring_enabled:
+        parser.error("--start-weekly-window requires --recurring MINUTES")
     if options.reset and options.reset < MIN_RESET_CHECK_MINUTES:
         parser.error(f"--reset MINUTES must be at least {MIN_RESET_CHECK_MINUTES}")
 
@@ -2056,7 +2182,7 @@ def main(arguments):
         print(describe_limits(usage_limits()))
         return 0
     if options.morning is not None:
-        if not (options.recurring not in (None, "off") or options.recurring_check):
+        if not recurring_enabled:
             parser.error("--morning requires --recurring MINUTES")
         match = TIME_PATTERN.fullmatch(options.morning)
         if match is None:
@@ -2069,11 +2195,11 @@ def main(arguments):
             return 0
         if not options.recurring.isdigit() or int(options.recurring) < MIN_RESET_CHECK_MINUTES:
             parser.error(f"--recurring takes 'off' or a number of minutes, at least {MIN_RESET_CHECK_MINUTES}")
-        set_up_recurring(int(options.recurring), options.morning)
+        set_up_recurring(int(options.recurring), options.morning, options.start_weekly_window)
         return 0
     if options.recurring_check:
         try:
-            recurring_check(morning=options.morning)
+            recurring_check(morning=options.morning, start_weekly_window=options.start_weekly_window)
         except (OSError, RuntimeError, ValueError) as error:
             print(f"{log_stamp()}Recurring check stopped: {error}", file=sys.stderr, flush=True)
             return 1

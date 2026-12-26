@@ -149,6 +149,40 @@ at each check; later usage-limit exhaustion is not foreseen. A chat the app hasn
 its record of resumed chats can't be read, it stops sending rather than risk
 sending twice, and `--status` and the log say which file to fix or delete.
 
+## Start an unused week when no chats wait
+
+```sh
+codex-resume --recurring 15 --morning 09.00 --start-weekly-window
+```
+
+This opt-in setting lets the first eligible recurring check start a weekly
+window, even at night and even if the old week ended below 100%. Waiting
+chats still follow the normal plan, including morning holds. With no chat
+waiting for a resume or retry, the check asks the most recently active
+local chat a single question through the usual queue.
+
+> What’s next? Reply briefly with suggestions only. Don’t take any actions.
+
+Both limits must allow use. The weekly limit must show 0% with a reset a
+full week ahead on two readings at least 15 seconds apart. The reset must
+move with the clock, since a running week can still round to 0%. A running
+five-hour window with quota left is fine. The question can start both windows
+and takes no slot from the three-chat resume cap.
+
+The check skips the question if a local chat is running, a message is queued,
+or the latest chat or another recent chat has no readable session log. It
+can see other devices' use through the shared limits, but only checks chats
+on this Mac. Activity can start between the check and delivery.
+
+The check saves the expected weekly reset before queuing. If delivery is
+uncertain it avoids a duplicate until that reset. Once a check sees actual
+weekly use, a later unused week qualifies even after an early reset. A
+definite queue rejection allows another attempt at the next check.
+
+`--status` shows the setting under `Start week`. To turn it off, repeat
+the recurring setup without `--start-weekly-window`. Include your interval
+and any `--morning` time each time you change the setup.
+
 ## Choose a chat
 
 Without a choice, the message goes to the chat on this Mac with the latest

@@ -202,7 +202,7 @@ class CodexResumeTests(unittest.TestCase):
                 codex_resume.main(["--help"])
         self.assertEqual(exit_code.exception.code, 0)
         for flag in ("--time", "--reset", "--limits", "--list", "--recurring", "--status", "--cancel", "--now",
-                     "--message", "--chat", "--project", "--start-window"):
+                     "--message", "--chat", "--project", "--start-window", "--start-weekly-window"):
             self.assertIn(flag, output.getvalue())
         for hidden in ("--scheduled", "--recurring-check", "--every", "--used-up"):
             self.assertNotIn(hidden, output.getvalue())
@@ -521,6 +521,8 @@ class CodexResumeTests(unittest.TestCase):
             ("01b2-unnamed", "", "Plan the week", "/work", 0, "vscode", None, "Plan the week", 0, recent - 60),
             ("01b3-empty", "", "", "/home", 0, "vscode", None, "", recent, recent),
             ("01b4-archived", "Archived", "Archived", "/work", 1, "vscode", "user", "Old", recent, recent),
+            ("01a2-new", "Archived recently", "", "/work/dash", 1, "vscode", "user", "Old", recent, recent),
+            ("01a1-mine", "", "Still here", "/work/myntr", 0, "vscode", "user", "Ready", recent, recent),
             ("01b5-sub", "Helper", "Helper", "/work", 0, '{"subagent":{}}', "subagent", "Do it", recent, recent),
             ("01a5-gone", "Removed plan", "Removed plan", "/work", 0, "vscode", "user", "Plan", recent, recent),
             ("01a7-mini", "Explore PWA roadmap", "", "/mini/local-relay", 0, "vscode", "user", "Go", recent, recent),
@@ -533,6 +535,17 @@ class CodexResumeTests(unittest.TestCase):
         self.assertEqual((chats[0]["name"], chats[0]["cwd"]), ("!!!Just a test", "/work/dash"))
         self.assertEqual(chats[1]["name"], "Plan the week")
         self.assertEqual(codex_resume.resolve_project("dash")[1]["id"], "01b1-limited")
+        # A stale sidebar can still list archived chats. Asking for their queue rejects the whole check.
+        self.assertEqual([chat["id"] for chat in codex_resume.load_chats(require_threads=True)],
+                         ["01b1-limited", "01b2-unnamed", "01a1-mine"])
+
+    def test_weekly_start_needs_a_readable_thread_database(self):
+        home = self.with_chats()
+        with self.assertRaisesRegex(RuntimeError, "thread database"):
+            codex_resume.idle_weekly_chat(datetime.now().astimezone())
+        (home / "state_5.sqlite").write_text("corrupt")
+        with self.assertRaisesRegex(RuntimeError, "Could not check for new Codex chats"):
+            codex_resume.idle_weekly_chat(datetime.now().astimezone())
 
     def test_missing_chat_catalog_is_reported(self):
         with tempfile.TemporaryDirectory() as temporary, \
@@ -1319,6 +1332,7 @@ class CodexResumeTests(unittest.TestCase):
                       '{"resumed": {}, "tiers": {"a": {"tier": 1}}}',
                       '{"resumed": {}, "checked": "2026-10-21T09:00:00"}',
                       '{"resumed": {}, "weekly_reset": "2026-10-21T09:00:00"}',
+                      '{"resumed": {}, "weekly_prompt_until": "2026-12-26T09:00:00"}',
                       '{"resumed": {}, "unattended": {"a": {"activity": [], "since": "2026-10-21T09:00:00Z"}}}',
                       '{"resumed": {}, "unattended": {"a": {"activity": ["a", "b", "c", ""], "since": "bad"}}}',
                       '{"resumed": {}, "unattended": {"a": {"activity": ["a", "b", "c", ""], '
@@ -1352,9 +1366,164 @@ class CodexResumeTests(unittest.TestCase):
         resumed, output, state = self.recurring(["a"], allowed=False)
         self.assertEqual((resumed, output, state["resumed"]), ([], "", {}))
         self.assertEqual(state["checked"], "2026-10-21T10:00:00+02:00")
-        # The limits are only read when there is a chat to resume.
+        # Without the weekly option, the limits are only read when there is a chat to resume.
         self.recurring([])
         self.usage.assert_not_called()
+
+    @contextmanager
+    def idle_week(self):
+        """A recurring check with two finished local chats and an unused week."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = patch.object(codex_resume, "CODEX_HOME", Path(temporary.name))
+        home.start()
+        self.addCleanup(home.stop)
+        self.write_session_log("task_started", "task_complete")
+        path = codex_resume.chat_log(self.LOCAL_CHAT)
+        self.other_log = path.with_name(path.name.replace("01a1-mine", "older"))
+        shutil.copyfile(path, self.other_log)
+        self.now = datetime.fromisoformat("2026-12-26T06:00:00+01:00")
+        self.chats = [{**self.LOCAL_CHAT, "updated": self.now - timedelta(hours=1)},
+                      {**self.LOCAL_CHAT, "id": "older", "updated": self.now - timedelta(days=1)}]
+        self.state_path = codex_resume.CODEX_HOME / "recurring.json"
+        self.adds = []
+        self.advance_idle_week(timedelta())
+        self.add_error = None
+
+        def request(method, params=None):
+            if method == "account/rateLimits/read":
+                if not sleep.called:
+                    return self.first
+                sleep.assert_called_once_with(15)
+                sleep.reset_mock()
+                return self.second
+            if method == "thread/queue/add":
+                self.assertTrue(json.loads(self.state_path.read_text())["weekly_prompt_until"])
+                self.adds.append(params)
+                if self.add_error:
+                    raise self.add_error
+                return {"queuedSubmission": {"id": "q1"}}
+            raise AssertionError(method)
+
+        with (patch.object(codex_resume, "RECURRING_STATE_PATH", self.state_path),
+              patch.object(codex_resume, "load_chats", side_effect=lambda **_: self.chats),
+              patch.object(codex_resume.time, "sleep") as sleep,
+              patch.object(codex_resume, "local_now",
+                           side_effect=lambda: self.now + timedelta(seconds=15 if sleep.called else 0)),
+              patch.object(codex_resume, "app_server_request", side_effect=request),
+              patch.object(codex_resume.codex_app_server, "AppServer") as server,
+              patch.object(codex_resume, "watch_queued") as self.watch,
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            self.queues = server.return_value.__enter__.return_value.request
+            self.queues.return_value = self.queued()
+            yield
+
+    def advance_idle_week(self, elapsed):
+        """Move the clock and prepare two readings of an unused week, 15 seconds apart."""
+        def limits(now):
+            result = self.window_limits(15, now + timedelta(hours=2))
+            result["rateLimits"]["secondary"].update(usedPercent=0, resetsAt=int((now + timedelta(days=7)).timestamp()))
+            return result
+
+        self.now += elapsed
+        self.first = limits(self.now)
+        self.second = limits(self.now + timedelta(seconds=15))
+
+    def test_idle_week_is_opt_in_and_yields_to_waiting_chats_and_retries(self):
+        with self.idle_week(), patch.object(codex_resume, "start_idle_week") as start:
+            codex_resume.recurring_check(self.now)
+            start.assert_not_called()
+            with patch.object(codex_resume, "retry_chats", return_value=[self.chats[0]]), \
+                    patch.object(codex_resume, "usage_allowed", return_value=False):
+                codex_resume.recurring_check(self.now, start_weekly_window=True)
+            start.assert_not_called()
+            self.write_session_log("task_started", self.limit_stop("t1"), stamped=self.now)
+            with patch.object(codex_resume, "rename_chat", return_value=True):
+                codex_resume.recurring_check(self.now, "09:00", start_weekly_window=True)
+            start.assert_not_called()
+            self.assertEqual(self.adds, [])
+
+    def test_idle_week_sends_one_question_to_newest_chat_even_during_morning_hold(self):
+        with self.idle_week():
+            codex_resume.recurring_check(self.now, "09:00", start_weekly_window=True)
+            self.assertEqual(len(self.adds), 1)
+            self.assertEqual(self.adds[0]["threadId"], "01a1-mine")
+            self.assertEqual(self.adds[0]["input"][0]["text"],
+                             "What’s next? Reply briefly with suggestions only. Don’t take any actions.")
+            self.assertEqual(self.watch.call_args.args[0][0]["item"], "q1")
+            state = json.loads(self.state_path.read_text())
+            self.assertEqual((state["resumed"], state["sends"], state["window"]), ({}, [], None))
+            self.advance_idle_week(timedelta(minutes=15))
+            codex_resume.recurring_check(self.now, start_weekly_window=True)
+            self.assertEqual(len(self.adds), 1)
+            self.advance_idle_week(timedelta(days=7))
+            codex_resume.recurring_check(self.now, start_weekly_window=True)
+            self.assertEqual(len(self.adds), 2)
+
+    def test_idle_week_needs_two_unused_moving_readings_and_permission(self):
+        for case in ("used", "fixed", "short", "blocked", "exhausted", "missing", "unknown", "started", "lag"):
+            with self.subTest(case=case), self.idle_week():
+                weekly = self.second["rateLimits"]["secondary"]
+                if case == "used":
+                    self.first["rateLimits"]["secondary"]["usedPercent"] = 1
+                elif case == "fixed":
+                    self.second = self.first
+                elif case == "short":
+                    self.first["rateLimits"]["secondary"]["resetsAt"] -= 3600
+                    weekly["resetsAt"] -= 3600
+                elif case == "blocked":
+                    self.second["ordinaryUsageAllowed"] = False
+                elif case == "exhausted":
+                    self.second["rateLimits"]["primary"]["usedPercent"] = 100
+                elif case == "missing":
+                    del self.second["rateLimits"]["secondary"]
+                elif case == "unknown":
+                    del weekly["usedPercent"]
+                elif case == "started":
+                    weekly["usedPercent"] = 1
+                elif case == "lag":
+                    weekly["resetsAt"] -= 8
+                codex_resume.recurring_check(self.now, start_weekly_window=True)
+                self.assertEqual(self.adds, [])
+
+    def test_idle_week_can_start_again_after_confirmed_usage_and_early_reset(self):
+        with self.idle_week():
+            codex_resume.recurring_check(self.now, start_weekly_window=True)
+            self.now += timedelta(days=1)
+            self.first["rateLimits"]["secondary"]["usedPercent"] = 48
+            codex_resume.recurring_check(self.now, start_weekly_window=True)
+            self.assertEqual(len(self.adds), 1)
+            self.advance_idle_week(timedelta(hours=1))
+            codex_resume.recurring_check(self.now, start_weekly_window=True)
+            self.assertEqual(len(self.adds), 2)
+
+    def test_idle_week_skips_busy_missing_or_queued_chats(self):
+        for case in ("empty", "busy", "target busy", "missing", "queued", "late start"):
+            with self.subTest(case=case), self.idle_week():
+                if case == "empty":
+                    self.chats.clear()
+                elif case == "busy":
+                    self.other_log.write_text(self.other_log.read_text().replace("task_complete", "task_started"))
+                elif case == "target busy":
+                    self.write_session_log("task_started")
+                elif case == "missing":
+                    self.other_log.unlink()
+                elif case == "queued":
+                    self.queues.side_effect = lambda method, params: (
+                        self.queued("pending") if params["threadId"] == "older" else self.queued())
+                with patch.object(codex_resume, "replying", return_value=case == "late start"):
+                    codex_resume.recurring_check(self.now, start_weekly_window=True)
+                self.assertEqual(self.adds, [])
+
+    def test_idle_week_retries_only_a_definite_queue_rejection(self):
+        for rejected in (True, False):
+            with self.subTest(rejected=rejected), self.idle_week():
+                self.add_error = (codex_resume.AppServerRejectedError("no") if rejected else RuntimeError("lost"))
+                with self.assertRaises(RuntimeError):
+                    codex_resume.recurring_check(self.now, start_weekly_window=True)
+                self.add_error = None
+                codex_resume.recurring_check(self.now, start_weekly_window=True)
+                self.assertEqual(len(self.adds), 2 if rejected else 1)
 
     def test_recurring_check_waits_for_a_reset_before_its_next_check_and_sends_a_minute_after(self):
         # The resume is recorded when the wait actually ended, which can be late, as when the Mac slept.
@@ -1903,6 +2072,7 @@ class CodexResumeTests(unittest.TestCase):
                 "  Every       15 minutes",
                 "  Sends       continue to up to 3 stopped chats per Codex usage window, newest first, once the usage "
                 "limits allow; one tier per window, with each leading ! placing a chat in a later tier",
+                "  Start week  off",
             ]
             not_scheduled = ["", "─ Scheduled resume ─────────────────────────────────────────", "  None."]
             self.assertEqual(recurring_status.getvalue().splitlines(), [
@@ -1933,7 +2103,7 @@ class CodexResumeTests(unittest.TestCase):
                     arguments = plistlib.load(agent_file)["ProgramArguments"]
                 self.assertEqual(arguments[2:], ["--recurring-check", "--morning", "09:00"])
                 self.assertEqual(codex_resume.main(arguments[2:]), 0)
-                check.assert_called_once_with(morning="09:00")
+                check.assert_called_once_with(morning="09:00", start_weekly_window=False)
                 with patch.object(codex_resume, "stuck_overview", return_value=[]) as overview:
                     codex_resume.status()
                 self.assertEqual(overview.call_args.args[4], "09:00")
@@ -1958,6 +2128,39 @@ class CodexResumeTests(unittest.TestCase):
                     codex_resume.main(["--recurring", value])
                 launchctl.assert_not_called()
                 self.assertIn("--recurring takes 'off' or a number of minutes, at least 5", errors.getvalue())
+
+    def test_weekly_start_survives_launch_agent_setup_with_morning_and_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plist = root / "recurring.plist"
+            with (patch.object(codex_resume, "RECURRING_PLIST_PATH", plist),
+                  patch.object(codex_resume, "RECURRING_STATE_PATH", root / "recurring.json"),
+                  patch.object(codex_resume, "LOG_PATH", root / "log"),
+                  patch.object(codex_resume, "PLIST_PATH", root / "scheduled.plist"),
+                  patch.object(codex_resume, "launchctl"),
+                  patch.object(codex_resume, "stuck_overview", return_value=[]),
+                  patch.object(codex_resume, "recurring_check") as check,
+                  redirect_stdout(io.StringIO()) as output):
+                base = ["--recurring", "15", "--morning", "09.00"]
+                codex_resume.main([*base, "--start-weekly-window"])
+                installed = plistlib.loads(plist.read_bytes())
+                self.assertEqual(installed["StartInterval"], 900)
+                args = installed["ProgramArguments"][2:]
+                self.assertEqual(args, ["--recurring-check", "--morning", "09:00", "--start-weekly-window"])
+                codex_resume.main(args)
+                check.assert_called_once_with(morning="09:00", start_weekly_window=True)
+                codex_resume.status()
+                self.assertIn("Start week  ask the latest local chat", output.getvalue())
+                codex_resume.main(base)
+                self.assertNotIn("--start-weekly-window", plistlib.loads(plist.read_bytes())["ProgramArguments"])
+
+    def test_weekly_start_requires_recurring_minutes(self):
+        for args in (["--now"], ["--recurring", "off"], ["--limits"], ["--time", "15.00"], ["--reset"]):
+            with (self.subTest(args=args), patch.object(codex_resume, "remove_agent"),
+                  patch.object(codex_resume, "schedule"), patch.object(codex_resume, "latest_chat"),
+                  redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit)):
+                codex_resume.main([*args, "--start-weekly-window"])
+            self.assertIn("--start-weekly-window requires --recurring MINUTES", errors.getvalue())
 
     def test_recurring_check_logs_errors_with_a_stamp(self):
         with (patch.object(codex_resume, "recurring_check", side_effect=RuntimeError("app server is down")),
