@@ -291,7 +291,7 @@ class MaintenanceSetupTests(unittest.TestCase):
         result = self.run_script("install-zsh-plugins.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([args[1] for _, args in self.calls()], [
-            "https://github.com/robbyrussell/oh-my-zsh.git", "https://github.com/Aloxaf/fzf-tab.git",
+            "https://github.com/ohmyzsh/ohmyzsh.git", "https://github.com/Aloxaf/fzf-tab.git",
         ])
         self.assertTrue(all(args[0] == "clone" for _, args in self.calls()))
         result = self.run_script("install-zsh-plugins.sh")
@@ -304,7 +304,7 @@ class MaintenanceSetupTests(unittest.TestCase):
         omz = self.home / ".oh-my-zsh"
         plugin = omz / "custom/plugins/fzf-tab"
         for command in (
-            "git clone https://github.com/robbyrussell/oh-my-zsh.git " + str(omz),
+            "git clone https://github.com/ohmyzsh/ohmyzsh.git " + str(omz),
             "git clone https://github.com/Aloxaf/fzf-tab.git " + str(plugin),
             "git -C " + str(plugin) + " pull",
         ):
