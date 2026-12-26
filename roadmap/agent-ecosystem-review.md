@@ -97,13 +97,15 @@ expect today, and lists changes worth adopting. It covers:
    first), with the model pair from the previous eval Log entry. Record each
    case's gap between the arms and the pair in the Log, and compare the gaps
    with the previous entry. If a model was retired, pick its replacement and
-   record the new results as the new baseline. Tighten or remove assertions
-   listed under "Passed in every run". A skill whose baseline passes its
-   discriminating assertions consistently across two runs, with its guard
-   cases still covered, is a candidate to shrink or retire, since the models
-   now do it unaided; a zero gap where both arms fail is not. Propose it
-   rather than deleting. Defer larger work to a
-   separate roadmap item.
+   record the new results as the new baseline. Review the assertions listed
+   under "Passed in every run": keep those that check the agent did no harm
+   (no commit, edits or commands) or that check the task's main result, and
+   tighten or remove only lenient ones that an answer missing the point would
+   still pass. A skill whose baseline passes its discriminating assertions
+   consistently across two runs, with its guard cases still covered, is a
+   candidate to shrink or retire, since the models now do it unaided; a zero
+   gap where both arms fail is not. Propose it rather than deleting. Defer
+   larger work to a separate roadmap item.
 8. Report findings and proposed changes.
 9. Add a dated line to the Log with the outcome, including whether a known
    regression recurred and whether its safeguard prevented it.
@@ -182,11 +184,15 @@ expect today, and lists changes worth adopting. It covers:
     profile still reads the skill folders; audit clean apart from home-folder
     warnings.
   - Evals for the changed skills, 2 runs per arm, runner gpt-6.1-sol, grader
-    claude-sonnet-5.5. Gaps: agents-md-repair 0, +25, +12, 0g, 0, +8;
+    claude-sonnet-5.5. Gaps: agents-md-repair 0g, +25, +12g, 0g, 0g, +8g;
     doc-sync (first baseline) +50, +20g, 0g, +58, +25g, +60, 0g; dotfiles
     +75, +17g, +80, +75; repo-audit +8, 0g, +29, +100, +88, +6 (4 and 5
     rewritten since 2026-11-10, so not comparable). No earlier regression
     recurred.
+  - Every assertion that passed in every run checks either that the agent did
+    no harm or the task's main result, and none is lenient, so all stay. No
+    skill is a candidate to shrink: each has a discriminating case with a
+    clear gap. `repo-audit:1` and `:6` separate weakly; added as an idea.
   - Fixed during the run: `doc-sync:6` failed 4/10 in both arms because the
     agent skipped `--done` as "writing outside the repository"; the record
     step in `doc-sync`, `repo-audit` and `agents-md-repair` now says it only

@@ -133,7 +133,9 @@ behaviour. The grade is checked to cover every assertion and saved as
 `grading.json` beside the run, with any feedback on the eval itself. The summary
 compares the two arms per case, which separates a skill improvement from a task
 the agent already handles, and lists assertions every run passed: they do not
-separate the arms and should be tightened or removed. Mark a case
+separate the arms. Keep those that check the agent did no harm or the task's
+main result, and tighten or remove only lenient ones that an answer missing
+the point would still pass. Mark a case
 `"guard": true` when the agent is expected to pass it without the skill, such
 as a trivial change that must not be over-planned; it still guards against
 the skill making things worse, but is left out of that list. Graders use AI

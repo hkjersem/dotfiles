@@ -72,6 +72,7 @@ _Nothing in progress._
 - **Manage agent hooks, MCP and plugins**: Claude, Codex and Copilot all support user-level hooks and MCP. Keep files that hold secrets out of Git. When: a hook or MCP server is wanted on every machine.
 - **Codex skill descriptions**: since Codex 0.176 the starting skill catalog omits descriptions unless `[features] omit_skill_descriptions = false` is set in `~/.codex/config.toml`, so Codex may load our skills less often. When: Codex misses a skill it should load.
 - **Eval grader timeout**: a grader stuck in `find /` outlived `skill-evals.py`'s timeout, so the timeout should kill the whole process group. When: next `skill-evals.py` change, or a run hangs again.
+- **Sharper repo-audit evals**: `repo-audit:1` and `:6` separate the arms by only +8 and +6 because the model finds their planted issues unaided; give them fixtures that need the skill's method. When: the `repo-audit` skill next changes.
 - **Skill trigger evals**: check that each authored skill's description makes agents load it for the right prompts and not for near-misses; `skill-evals.py` only warns when the with-skill arm skips the skill. When: a skill fails to load in real use, or its description changes.
 
 ## Not doing
