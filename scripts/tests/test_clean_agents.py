@@ -178,7 +178,29 @@ class PackagePlanTests(unittest.TestCase):
             code, text, error = self.invoke("--only", "copilot-packages")
         self.assertEqual(code, 1)
         self.assertIn("Close all Copilot", error)
+        self.assertIn("123 /Applications/copilot", error)
         self.assertEqual(self.snapshot(), before)
+
+    def test_only_copilot_runtimes_inside_package_roots_block(self):
+        package = self.package("1.0.1")
+        outside = (f"{self.root}/Library/Caches/copilot-sdk/cli/1.0.126-4/copilot-runtime",
+                   "/Applications/Visual Studio Code.app/Contents/Resources/app/prebuilds/copilot-runtime")
+        inside = f"{package}/copilot-runtime"
+
+        def run(argv, **_):
+            if argv[0] == "/bin/ps":
+                return subprocess.CompletedProcess(argv, 0, "".join(
+                    f"{pid} 1 Mon Nov 9 09:00:00 2026 {command}\n"
+                    for pid, command in enumerate(commands, start=40)), "")
+            return subprocess.CompletedProcess(argv, 1, "", "")
+
+        commands = outside
+        with patch.object(AGENTS.subprocess, "run", side_effect=run):
+            AGENTS.require_offline()
+        commands = outside + (inside,)
+        with patch.object(AGENTS.subprocess, "run", side_effect=run), \
+                self.assertRaisesRegex(OSError, "running: 42 .*/1.0.1/copilot-runtime$"):
+            AGENTS.require_offline()
 
     def test_unknown_identity_layout_staging_and_symlinks_are_not_proposed(self):
         path = self.package("1.0.1")

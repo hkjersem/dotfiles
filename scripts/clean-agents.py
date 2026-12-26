@@ -158,11 +158,34 @@ def package_inventory():
     return packages, warnings
 
 
+def copilot_blocker(command, roots):
+    """Whether a process may use the package roots: the CLI, or a copilot-* program inside them.
+
+    Runtimes other apps ship elsewhere (the Copilot app's copilot-sdk cache,
+    VS Code's bundle) are left to the open-file check.
+    """
+    path = Path(command)
+    name = path.name.lower()
+    if name == "copilot":
+        return True
+    if not name.startswith(("copilot-", "copilot.")):
+        return False
+    if not path.is_absolute():
+        return True
+    real = Path(os.path.realpath(path))
+    return any(root in candidate.parents for root in roots for candidate in (path, real))
+
+
 def require_offline():
-    for process in process_snapshot().values():
-        name = Path(process.command).name.lower()
-        if name == "copilot" or name.startswith(("copilot-", "copilot.")):
-            raise OSError("Close all Copilot sessions and updates before cleaning packages")
+    roots = set()
+    for root in package_roots():
+        roots.update((root, Path(os.path.realpath(root))))
+    blockers = [f"{process.pid} {display(process.command)}"
+                for process in sorted(process_snapshot().values(), key=lambda item: item.pid)
+                if copilot_blocker(process.command, roots)]
+    if blockers:
+        raise OSError("Close all Copilot sessions and updates before cleaning packages; running: "
+                      + ", ".join(blockers))
     for root in package_roots():
         try:
             storage_info(root)

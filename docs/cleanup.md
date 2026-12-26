@@ -405,9 +405,13 @@ an update until the command finishes.** An agent running in Copilot cannot
 clean its own package installation.
 
 The command refuses detected Copilot processes, open package files, failed
-activity checks and incomplete inventory. It rechecks activity, the inventory
-and exact file identities after confirmation, then activity again before each
-package removal. Deletion is anchored to opened directories and never follows
+activity checks and incomplete inventory, and names each blocking process.
+A Copilot process is the `copilot` CLI, or a `copilot-*` program running from
+a package root; runtimes that other apps ship elsewhere, such as the Copilot
+app's `copilot-sdk` cache or VS Code's bundled runtime, block only if they have
+package files open. It rechecks activity, the inventory and exact file
+identities after confirmation, then activity again before each package
+removal. Deletion is anchored to opened directories and never follows
 cached links; a detected change fails explicitly. Earlier removals can remain
 if a later package fails.
 
