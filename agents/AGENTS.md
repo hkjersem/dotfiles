@@ -41,6 +41,11 @@
   testing it; fix its assertions.
 - Derive expected values from an independent source, such as a spec or known
   example; do not duplicate the implementation to compute them.
+- Run the checks that cover your change once, and any required full suite once
+  at the end. Repeat a passing check only if the code has changed since, or
+  the task calls for it.
+- For risky changes, such as migrations, and bugs that are hard to reproduce,
+  check as much as needed.
 - When finishing a change, report which checks you ran, what they verified,
   and what remains unverified.
 
