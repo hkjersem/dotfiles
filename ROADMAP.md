@@ -37,7 +37,7 @@ _Nothing in progress._
 
 ## Next
 
-- [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore.
+- [Back up and restore machine-local settings](roadmap/machine-settings-backup.md) · planned · A ZIP backup of the settings dotfiles-status lists outside Git, and a conflict-safe restore.
 - [Repository status across folders](roadmap/repos-status.md) · planned · A read-only repos-status reporting local-only and out-of-step work across all local repositories, then retiring and restoring chosen repositories from it.
 
 ## Routines

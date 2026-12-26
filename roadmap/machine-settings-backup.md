@@ -1,7 +1,7 @@
 ---
 title: Back up and restore machine-local settings
 status: planned
-summary: One registry of settings kept outside Git, a ZIP backup command and a conflict-safe restore.
+summary: A ZIP backup of the settings dotfiles-status lists outside Git, and a conflict-safe restore.
 kind: feature
 depends_on: [agent-context-isolation]
 ---
@@ -20,8 +20,10 @@ every such file, and a test keeps it complete as new settings are added.
 ## Context
 
 Machine-local settings are deliberately kept out of Git (see `AGENTS.md`),
-so nothing currently records them all or saves them. Files referenced by
-the repository's scripts today:
+and nothing saves them yet. `scripts/lib/local_files.py` lists every file the
+dotfiles keep on a Mac, `dotfiles-status` shows them, and
+`test_local_files_are_registered` finds unlisted ones. The backup copies the
+entries marked `backup=True`:
 
 | File | Purpose |
 |---|---|
@@ -29,16 +31,22 @@ the repository's scripts today:
 | `~/.config/dotfiles/copilot-models.zsh` | Copilot model preferences (`zsh/conf.d/agent-sessions.zsh`) |
 | `~/.config/dotfiles/roadmap-paths` | Roadmaps for `roadmaps`; retired by [repos-status](repos-status.md) |
 | `~/.config/dotfiles/audit-ignore` | Suppressed audit warnings (`scripts/audit.sh`) |
-| `~/.zshrc_local` | Shell overrides (`zsh/zshrc`) |
+| `~/.zshrc_local`, `~/.bashrc_local` | Shell overrides (`zsh/zshrc`, `bash/bashrc`) |
 | `~/.gitconfig_local`, `~/.gitconfig_local_work`, `~/.gitconfig_local_personal` | Git identity rules (`scripts/setup-git-local.sh`) |
 | `~/.npmrc`, `~/.bunfig.toml` | Package manager cooldowns (`scripts/ensure-pm-config.sh`) |
 | `~/.config/dotfiles/folder-contexts` | Work and personal folders for Git identity and Copilot homes (`work-context`; see [agent context isolation](archive/agent-context-isolation.md)) |
+| `~/.local/state/dotfiles/runs.jsonl` | When maintenance last ran (`dotfiles-due`); without it, everything counts as never run |
+
+Background jobs are not copied: `recreate` names the command that sets each up
+again, such as `codex-resume --recurring`. Logs, caches and session state are left
+out.
 
 ## Scope
 
-- A tracked registry of machine-local files with purpose, whether restoring it
-  calls for `dotfiles-update`, and any lines to strip. The backup command, a docs page and
-  the enforcing test all read it; the list exists in one place only.
+- Extend the registry (`scripts/lib/local_files.py`, built) with whether restoring
+  a file calls for `dotfiles-update` and any lines to strip. The backup command
+  reads it; the list exists in one place only. Drop "planned" from
+  `dotfiles-status` once the backup exists, and show when it last ran.
 - Tool-owned settings are not backed up: Copilot and cplt files under
   `~/.copilot` and `~/.config/cplt` (settings, MCP config, login state, trust
   decisions, sessions, hooks), Playwright's saved browser login, and the clean
@@ -47,9 +55,8 @@ the repository's scripts today:
   only by the owner, with a manifest of included, missing and stripped
   entries.
 - `dotfiles-restore <zip>`: restores from such a backup.
-- An enforced rule in `scripts/tests/test_repo_rules.py`: a script referencing
-  `~/.config/dotfiles/<file>` or another registered kind of local file that is
-  not in the registry fails. Plus a short `AGENTS.md` rule pointing to it.
+- Restore lists the recorded jobs with the command that recreates each, including
+  the options this Mac used, such as `codex-resume --recurring 15 --morning`.
 
 Constraints:
 
@@ -79,13 +86,17 @@ Constraints:
 - 2026-11-09: Stripped or skipped lines must be reported by the command. (agreed)
 - 2026-11-09: Restore is wanted but must handle conflicts carefully. (agreed)
 - 2026-11-09: Enforce registry completeness with a test, not only an
-  `AGENTS.md` line. (proposed)
+  `AGENTS.md` line. (built 2026-12-26)
 - 2026-11-09: Implement after agent context isolation. (agreed)
 - 2026-11-09: No encryption. (agreed)
 - 2026-11-09: Restore recommends `dotfiles-update` when restored files need it;
   it never runs it. (agreed)
 - 2026-11-09: Shell and agent histories are not backed up; they may hold secrets
   and belong in the encrypted migration bundle. (agreed)
+- 2026-12-26: Include the `dotfiles-due` run log, and list commands that recreate
+  background jobs instead of copying them. (agreed)
+- 2026-12-26: Build the registry and `dotfiles-status` first, the backup after.
+  (agreed)
 
 ## Acceptance
 
@@ -96,6 +107,6 @@ Constraints:
   differing files shown as conflicts and never overwritten without a choice;
   dry run changes nothing; restoring a flagged file ends with a
   `dotfiles-update` recommendation, without running it.
-- [ ] The registry test fails for an unregistered local file reference.
-- [ ] Docs list every registered file; `--help`, `dotfiles-help` and
+- [x] The registry test fails for an unregistered local file reference.
+- [ ] `dotfiles-status` lists every registered file; `--help`, `dotfiles-help` and
   completions cover both commands.

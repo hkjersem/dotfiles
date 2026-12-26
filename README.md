@@ -153,6 +153,19 @@ agent-awake --uninstall
 See [docs/agent-awake.md](docs/agent-awake.md) for how it decides, its
 limits, and testing.
 
+## Files outside the repository
+
+The dotfiles keep settings, background jobs, state, logs and caches on each
+Mac, outside Git. `dotfiles-status` lists them with size, last change and
+whether the [planned backup](roadmap/machine-settings-backup.md) will copy them;
+nothing is backed up yet. `--all` adds the ones this Mac doesn't have and how to
+recreate those that need no copy.
+
+```sh
+dotfiles-status
+dotfiles-status --tail codex-resume   # last 20 lines, then follow; Tab lists the names
+```
+
 ## Machine profile
 
 The first `dotfiles-install` or `dotfiles-update` asks whether this is a `personal`

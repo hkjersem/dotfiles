@@ -44,6 +44,14 @@ BASH4_ONLY = {
     "wait -n": re.compile(r"\bwait\s+-n\b"),
 }
 HARDCODED_HOME = re.compile(r"/Users/[A-Za-z0-9._-]+")
+# Files the dotfiles keep on a Mac. Paths Python builds from parts are joined first; see joined_paths.
+LOCAL_FILE = re.compile(
+    r"""(?:(?<=/)|^|(?<=["'=\s]))("""
+    r"""\.config/dotfiles/[\w.-]+|\.local/(?:state/[\w-]+|share/dotfiles)|\.cache/(?:dotfiles|agent-[\w-]+)"""
+    r"""|\.\w+_local(?:_\w+)?\b|Library/LaunchAgents/[\w.-]+|Library/Logs/[\w.-]+"""
+    r"""|Library/Application\ Support/codex-resume|/var/log/[\w-]+\.log)""")
+# State that belongs to another tool, which clean-caches looks for.
+OTHER_TOOLS_FILES = {".local/state/mise"}
 DOTFILES_REF = re.compile(r"(?:\$HOME|\$\{HOME\}|~)/\.dotfiles/([A-Za-z0-9_./-]+)")
 
 
@@ -71,6 +79,20 @@ def code_part(line):
 
 
 
+def joined_paths(line):
+    """The line with paths built from parts written as one: "a" / "b" and "a", "b" become "a/b"."""
+    return re.sub(r"""["']\s*[/,]\s*["']""", "/", line)
+
+
+def unregistered_local_files(line):
+    sys.path.insert(0, str(REPO / "scripts/lib"))
+    import local_files
+    known = [entry.path.replace("~/", "", 1) for entry in local_files.FILES]
+    found = (match.rstrip(".") for match in LOCAL_FILE.findall(joined_paths(line)))
+    return [path for path in found if path not in OTHER_TOOLS_FILES
+            and not any(f"{path}/".startswith(f"{name}/") or name.startswith(f"{path}/") for name in known)]
+
+
 def registered_command_scripts():
     """Scripts that a command in bash/aliases runs, when command_help.py describes that command."""
     sys.path.insert(0, str(REPO / "scripts/lib"))
@@ -94,6 +116,12 @@ class RepoRulesTests(unittest.TestCase):
                    if f"`{p}`" not in structure and str(p) not in commands]
         self.assert_no_violations(
             missing, "Add these scripts to docs/structure.md, or register their command in command_help.py")
+
+    def test_local_files_are_registered(self):
+        missing = [f"{path}:{number}: {name}"
+                   for path in repo_files("scripts/", "macos/", "zsh/", "bash/", "git/", ":(exclude)scripts/tests/*")
+                   for number, line in text_lines(path) for name in unregistered_local_files(line)]
+        self.assert_no_violations(missing, "Add these files to scripts/lib/local_files.py")
 
     def test_shell_config_references_existing_repo_files(self):
         broken = []
@@ -259,6 +287,24 @@ class RuleCheckSelfTests(unittest.TestCase):
             self.assertTrue(matches(line), line)
         for line in good:
             self.assertEqual(matches(line), [], line)
+
+    def test_local_file_check_finds_unlisted_files_and_spares_listed_ones(self):
+        for line, expected in {
+            'x="$HOME/.config/dotfiles/new-setting"': [".config/dotfiles/new-setting"],
+            'Path.home() / ".config" / "dotfiles" / "new-setting"': [".config/dotfiles/new-setting"],
+            'os.path.join(home, ".config", "dotfiles", "new-setting")': [".config/dotfiles/new-setting"],
+            'Path.home() / ".local/state" / "new-tool"': [".local/state/new-tool"],
+            "LOG=/var/log/new-tool.log": ["/var/log/new-tool.log"],
+            'Path.home() / "Library/Logs/new-tool.log"': ["Library/Logs/new-tool.log"],
+            "source ~/.newrc_local": [".newrc_local"],
+            'x="$HOME/.config/dotfiles/profile"': [],
+            '~/.cache/agent-awake/holds': [],
+            "~/.local/state/dotfiles/runs.jsonl.": [],
+            '"XDG_STATE_HOME", Path.home() / ".local/state")) / "mise"': [],
+            "~/.gitconfig_local_work": [],
+        }.items():
+            with self.subTest(line=line):
+                self.assertEqual(unregistered_local_files(line), expected)
 
     def test_comments_are_ignored_but_code_is_not(self):
         self.assertEqual(code_part("  # declare -A old"), "")

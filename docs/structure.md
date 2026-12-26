@@ -79,6 +79,7 @@ role, such as being sourced by other scripts.
 | `scripts/wipe-clean-preview.py` | Filters and previews wipe-clean's targets by age and size; unreadable metadata aborts cleanup |
 | `scripts/lib/command-line-tools.sh` | Command Line Tools check (via `brew doctor`) and update through Software Update; used by `update.sh` and `audit.sh` |
 | `scripts/lib/output.sh`, `scripts/lib/output.py` | Shared terminal output style and single-key y/N prompt for Bash and Python scripts; `scripts/tests/test_output.py` checks both print the same bytes. See [docs/writing-scripts.md](writing-scripts.md) |
+| `scripts/lib/local_files.py` | The list of files the dotfiles keep on a Mac outside Git, with purpose, backup plan and short log names; read by `dotfiles-status` and checked by `test_repo_rules.py` |
 | `scripts/lib/codex_app_server.py` | Shared client for `codex app-server` (JSON-RPC over stdio), used by `codex-resume` and `clean-agents` |
 | `scripts/lib/chat_cleanup.py` | Plans and applies confirmed chat cleanup for `clean-agents`; keeps in-use, named, scheduled, pinned and subagent chats |
 | `scripts/lib/copilot-sessions.mjs` | Node bridge to the installed Copilot runtime's session API: `checkInUse` and exact-ID `bulkDelete`, reading a JSON request on stdin |

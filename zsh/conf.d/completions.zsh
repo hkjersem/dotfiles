@@ -5,7 +5,7 @@
 # the same list.
 typeset -ga dotfiles_commands=(
   agent-awake agent-sessions audit-repo clean-agents clean-caches clean-docker codex-resume copy-clean
-  dotfiles-audit dotfiles-defaults dotfiles-due dotfiles-help dotfiles-install dotfiles-profile dotfiles-update
+  dotfiles-audit dotfiles-defaults dotfiles-due dotfiles-help dotfiles-install dotfiles-profile dotfiles-status dotfiles-update
   files history-delete install-node nosync npm-globals-diff npm-release-age
   pma pmc pmh pmi pml pmr pmu prune-branches roadmaps search symlink wipe wipe-clean work-context
   zla zcode zopen zfork
@@ -67,6 +67,23 @@ _dotfiles_work_context() {
   _path_files -/
 }
 compdef _dotfiles_work_context work-context
+
+# Local files and logs
+
+_dotfiles_status() {
+  if [[ ${words[CURRENT-1]} != --tail || $PREFIX == -* ]]; then
+    _gnu_generic
+    return
+  fi
+  local names line
+  local -a candidates
+  names=$(python3 "$HOME/.dotfiles/scripts/dotfiles-status.py" --tail) || return
+  for line in "${(@f)names}"; do
+    candidates+=("${line%% *}:${line##[^ ]# #}")
+  done
+  _describe 'log' candidates
+}
+compdef _dotfiles_status dotfiles-status
 
 # Help and search
 
