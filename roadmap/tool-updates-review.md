@@ -70,6 +70,14 @@ repo's scripts still match them.
      `docs/codex-resume.md`. Look for changes to the queue API
      (`thread/queue/*`), the rate-limit API, session logs and the chat
      database.
+   - Banked Claude resets: check whether Claude Code has a supported way for a
+     script to list them, such as `claude limit-reset --list`, the status line
+     or the `get_usage` reply. Follow
+     [anthropics/claude-code#108851](https://github.com/anthropics/claude-code/issues/108851).
+     If it does, propose `claude.reset.banked` and `claude.reset.expiring`
+     [machine events](../docs/machine-events.md) like Codex's. Never pose as
+     Claude Code to read them from its private API. Remove this step once they
+     are recorded or the owner drops them.
 3. Check the version baselines against the projects in `~/Developer` (skip
    `fagtorsdag` and `worktrees`). Read `packageManager`, `devEngines`,
    `engines.node`, `.nvmrc` and `.node-version`, and compare them with the
@@ -107,6 +115,7 @@ message `codex-resume` sends, none changes chats, settings or other state.
 | Copilot chat cleanup | `copilot-sdk` runtime connection, `sessions.checkInUse` | Runtime script below: prints the newest runtime and `{'inUse': [], ...}` |
 | Codex chat cleanup | App server `thread/loaded/list` | Runtime script below: prints a thread count |
 | codex-resume | App server queue, rate limits, session logs, chat database | `codex-resume --limits` and `--list`, then `codex-resume --now --chat <id> --message "Reply with OK only."`: the app takes the message and the reply finishes. If no 5-hour window was running, `~/.local/state/machine-events/events.jsonl` gets a `codex.quota.5h.started` event. In `account/rateLimits/read`, `rateLimitResetCredits` still has `availableCount` and `credits` with `id`, `grantedAt`, `expiresAt` and `status` |
+| Claude quota events | Claude Code's undocumented `get_usage` control request | From `scripts/lib`, `python3 -B -c 'import claude_limits as c; print(c.read_windows(c.claude_cli()))'` prints `five_hour`, if one is running, and `seven_day`, matching Settings > Usage |
 | codex-resume weekly start | Local chat catalogue, active threads, queues and weekly reset | From the repo root, `python3 -B -c 'import runpy; r = runpy.run_path("scripts/codex-resume.py"); print(r["idle_weekly_chat"](r["local_now"]()) is not None)'` reports `False` during a local reply and skips archived chats without errors. During an unused week two `codex-resume --limits` readings a minute apart show 0% and a weekly reset advancing one minute. |
 | Chat metadata, all three agents | Copilot `workspace.yaml` and `data.db`, Claude Code transcripts and settings, Codex session index | `clean-agents --chats --verbose`: no warnings, recent chats have titles and dates. Then `clean-agents --dry-run --only copilot-chats --older-than 30d` and `codex-chats`: the kept reasons make sense |
 | agent-awake hooks, all three agents | Each agent's hook configuration and turn events | `agent-awake --status`: helper and hooks installed, the reviewing agent's own hold shows as working, and each agent used since the last review has a recent hold |

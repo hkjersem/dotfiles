@@ -74,6 +74,7 @@ def local_zone(name):
 REAL_APP_SERVER_REQUEST = codex_resume.app_server_request
 REAL_RECORD_QUOTA_STARTS = codex_resume.record_quota_starts
 REAL_RECORD_BANKED_RESETS = codex_resume.record_banked_resets
+REAL_RECORD_CLAUDE_QUOTAS = codex_resume.record_claude_quotas
 REAL_OPEN_APP = codex_resume.open_app
 REAL_OPEN_CHAT = codex_resume.open_chat
 
@@ -111,6 +112,10 @@ class CodexResumeTests(unittest.TestCase):
         banked = patch.object(codex_resume, "record_banked_resets")
         self.record_banked_resets = banked.start()
         self.addCleanup(banked.stop)
+        # Every recurring check also asks the real Claude Code for its limits.
+        claude = patch.object(codex_resume, "record_claude_quotas")
+        self.record_claude_quotas = claude.start()
+        self.addCleanup(claude.stop)
         # Following a taken message would read the usage limits; tests of the quota events use the real one.
         starts = patch.object(codex_resume, "record_quota_starts")
         self.record_quota_starts = starts.start()
@@ -3018,6 +3023,86 @@ class CodexResumeTests(unittest.TestCase):
     def test_every_recurring_check_looks_for_banked_resets(self):
         self.recurring([])
         self.record_banked_resets.assert_called_once_with(datetime.fromisoformat("2026-10-21T10:00:00+02:00"))
+
+    def claude_events(self, *checks):
+        """Run one check per (time, five_hour, seven_day) or (time, raw reply) against a fake Claude Code, where a
+        limit is (precise percentage, reset) or None; return each check's new events."""
+        found = []
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.dict(os.environ, {"DOTFILES_STATE_HOME": folder}),
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume, "log_stamp", return_value="[t] "),
+              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
+            log, cli, reply = (Path(folder) / name for name in ("machine-events/events.jsonl", "claude", "reply"))
+            # Answers only a limits request, so a message would leave it silent.
+            cli.write_text(f'#!/bin/sh\ngrep -q get_usage && cat "{reply}"\n')
+            cli.chmod(0o755)
+            for at, *limits in checks:
+                if len(limits) == 2:
+                    five_hour, seven_day = (limit and {"utilization": int(limit[0]), "utilization_precise": limit[0],
+                                                       "resets_at": limit[1]} for limit in limits)
+                    limits = [json.dumps({"type": "control_response", "response": {"subtype": "success", "response": {
+                        "rate_limits": {"five_hour": five_hour, "seven_day": seven_day}}}})]
+                reply.write_text(limits[0] + "\n")
+                before = log.read_text() if log.exists() else ""
+                with patch.object(codex_resume.claude_limits, "claude_cli", return_value=str(cli)):
+                    REAL_RECORD_CLAUDE_QUOTAS(datetime.fromisoformat(at))
+                after = log.read_text() if log.exists() else ""
+                found.append([(event["type"], event["time"], event["data"]["resets_at"])
+                              for event in map(json.loads, after[len(before):].splitlines())])
+        self.printed, self.errors = output.getvalue(), errors.getvalue()
+        return found
+
+    # As Claude reported them on 01.01.2027, when the week had reset at 05.00 in Oslo.
+    CLAUDE_5H, CLAUDE_WEEK = (48, "2027-01-01T09:00:00+00:00"), (6.4, "2027-01-08T04:00:00+00:00")
+    CLAUDE_5H_EVENT = ("claude.quota.5h.started", "2027-01-01T04:00:00Z", "2027-01-01T09:00:00Z")
+    CLAUDE_WEEK_EVENT = ("claude.quota.weekly.started", "2027-01-01T04:00:00Z", "2027-01-08T04:00:00Z")
+
+    def test_each_new_claude_quota_is_recorded_once(self):
+        self.assertEqual(self.claude_events(
+            ("2027-01-01T07:05:00+01:00", self.CLAUDE_5H, self.CLAUDE_WEEK),
+            ("2027-01-01T07:20:00+01:00", (50, "2027-01-01T09:00:01+00:00"), self.CLAUDE_WEEK),
+            ("2027-01-01T10:20:00+01:00", (1, "2027-01-01T14:10:00+00:00"), self.CLAUDE_WEEK),
+        ), [[self.CLAUDE_5H_EVENT, self.CLAUDE_WEEK_EVENT], [],
+            [("claude.quota.5h.started", "2027-01-01T09:10:00Z", "2027-01-01T14:10:00Z")]])
+        self.assertEqual(self.printed.splitlines()[0],
+                         "[t] A new 5-hour Claude quota started, which resets 01.01.2027 kl. 10.00.")
+        self.assertEqual(self.errors, "")
+
+    def test_a_claude_quota_that_is_not_running_is_not_recorded(self):
+        unused = [(f"2027-01-01T10:{minute}:00+01:00", (0, f"2027-01-01T14:{minute}:00+00:00"), None)
+                  for minute in (15, 30, 45)]
+        self.assertEqual(self.claude_events(*unused), [[], [], []])
+        self.assertEqual(self.claude_events(("2027-01-01T10:15:00+01:00", None, None),
+                                            ("2027-01-01T10:15:00+01:00", self.CLAUDE_5H, None)), [[], []])
+
+    def test_barely_used_and_unused_claude_weeks_are_recorded(self):
+        self.assertEqual(self.claude_events(("2027-01-01T05:03:00+01:00", None, (0.2, self.CLAUDE_WEEK[1]))),
+                         [[self.CLAUDE_WEEK_EVENT]])
+        self.assertEqual(self.claude_events(("2027-01-01T05:03:00+01:00", None, (0, self.CLAUDE_WEEK[1])),
+                                            ("2027-01-01T05:18:00+01:00", None, (0, self.CLAUDE_WEEK[1]))),
+                         [[], [self.CLAUDE_WEEK_EVENT]])
+
+    def test_unreadable_claude_limits_are_logged_once_until_a_read_works(self):
+        at = "2027-01-01T07:05:00+01:00"
+        signed_out = json.dumps({"type": "control_response", "response": {"subtype": "success", "response": {
+            "rate_limits_available": False, "rate_limits": None}}})
+        self.assertEqual(self.claude_events((at, signed_out), (at, signed_out), (at, None, None), (at, "nonsense"),
+                                            (at, self.CLAUDE_5H, None)), [[], [], [], [], [self.CLAUDE_5H_EVENT]])
+        self.assertEqual(self.errors, "[t] Could not read Claude's limits: Claude Code has no limits to show; "
+                                      "it may need claude auth login\n"
+                                      "[t] Could not read Claude's limits: Claude Code did not answer the limits "
+                                      "request\n")
+
+    def test_claude_quotas_are_skipped_without_claude_code(self):
+        with (patch.object(codex_resume.claude_limits, "claude_cli", return_value=None),
+              redirect_stderr(io.StringIO()) as errors):
+            REAL_RECORD_CLAUDE_QUOTAS(datetime.fromisoformat("2027-01-01T07:05:00+01:00"))
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_every_recurring_check_looks_for_claude_quotas(self):
+        self.recurring([])
+        self.record_claude_quotas.assert_called_once_with(datetime.fromisoformat("2026-10-21T10:00:00+02:00"))
 
 
 if __name__ == "__main__":

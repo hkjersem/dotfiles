@@ -98,6 +98,8 @@ Each recurring check also records banked resets, the usage-limit resets Codex
 saves to use later: one event when a new one is found and one from 24 hours
 before it expires. Which were recorded is kept in banked-resets.json next to
 recurring.json. A failed read is logged once until a read works again.
+The same check records each new 5-hour and weekly Claude quota, whatever started
+it, when Claude Code is installed and signed in.
 
 --list shows your unarchived chats on this Mac from the Codex app's sidebar
 catalogue, plus new chats it has not caught up with (such as one whose first
@@ -138,6 +140,7 @@ from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import agent_awake  # noqa: E402
+import claude_limits  # noqa: E402
 import codex_app_server  # noqa: E402
 import machine_events  # noqa: E402
 import output  # noqa: E402
@@ -215,6 +218,11 @@ QUOTA_READ_SECONDS = 15
 QUOTA_RESET_DRIFT = timedelta(seconds=5)
 # Two runs can see the same window start; two real starts are further apart than this.
 QUOTA_SAME_START = timedelta(minutes=5)
+# The event recorded for a new Claude window, and its name in the log.
+CLAUDE_QUOTA_EVENTS = {"five_hour": ("claude.quota.5h.started", "5-hour"),
+                       "seven_day": ("claude.quota.weekly.started", "weekly")}
+# Claude rounds its resets to as much as ten minutes. An unused window this new may not have started.
+CLAUDE_UNUSED_SLACK = timedelta(minutes=12)
 # An unused banked reset is recorded as expiring from this long before it does.
 BANKED_RESET_WARNING = timedelta(hours=24)
 DEFAULT_MESSAGE = "continue"
@@ -934,6 +942,37 @@ def record_banked_resets(now):
                 print(f"{log_stamp()}{message}", flush=True)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"{log_stamp()}Could not record the banked resets: {error}", file=sys.stderr, flush=True)
+
+
+def record_claude_quotas(now):
+    """Record an event for each Claude usage window that started since the last check, whatever started it. The
+    event log itself tells which were recorded. A failure is logged once until a read works again, and never
+    affects the resumes."""
+    cli = claude_limits.claude_cli()
+    if cli is None:
+        return
+    failed = RECURRING_STATE_PATH.with_name("claude-limits-failed")
+    try:
+        try:
+            windows = claude_limits.read_windows(cli)
+        except RuntimeError as error:
+            if not failed.exists():
+                failed.touch()
+                print(f"{log_stamp()}Could not read Claude's limits: {error}", file=sys.stderr, flush=True)
+            return
+        failed.unlink(missing_ok=True)
+        for name, window in windows.items():
+            event_type, label = CLAUDE_QUOTA_EVENTS[name]
+            start, resets = window["start"], window["resets"]
+            # An unused window's reset may move with the clock, which would look like a new start at every check.
+            if resets <= now or (window["used"] <= 0 and now - start < CLAUDE_UNUSED_SLACK):
+                continue
+            if machine_events.record(event_type, start, {"resets_at": resets}, QUOTA_SAME_START):
+                print(f"{log_stamp()}A new {label} Claude quota started, which resets {format_time(resets)}.",
+                      flush=True)
+    except (OSError, ValueError) as error:
+        print(f"{log_stamp()}Could not record whether a new Claude quota started: {error}", file=sys.stderr,
+              flush=True)
 
 
 def start_window_skip_reason(now=None):
@@ -1678,6 +1717,7 @@ def recurring_check(now=None, morning=None, start_weekly_window=False):
         except BlockingIOError:
             return
         record_banked_resets(now or local_now())
+        record_claude_quotas(now or local_now())
         check_stuck_chats(now or datetime.now().astimezone(), morning, start_weekly_window)
 
 

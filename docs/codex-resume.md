@@ -258,6 +258,15 @@ are off. Unlike quota starts, a reset you already had at the first check is
 recorded too. If the resets cannot be read, the log says so once until it works
 again.
 
+The same check records each new 5-hour and weekly Claude quota, if Claude Code
+is installed and signed in with `claude auth login`; the desktop app's sign-in
+doesn't cover it. It asks Claude Code for the limits and sends no message. All
+use on the account counts, also on a phone or the web, since Claude doesn't say
+what started a quota. Claude rounds the times, so a start can be a few minutes
+off. The weekly quota resets at a fixed time each week whether you use Claude or
+not. The quotas running at the first check are recorded too. Claude's own banked
+resets are not recorded, since scripts have no supported way to list them.
+
 ## Requirements and logs
 
 A scheduled resume prevents idle sleep while it waits, through `caffeinate -i`;

@@ -70,12 +70,15 @@ Claude limit findings, 2026-12-26, against Claude Code 2.1.355:
   way for a script to list them was found;
   [anthropics/claude-code#108851](https://github.com/anthropics/claude-code/issues/108851)
   asks for one and is open without a maintainer reply. A third-party report says
-  the `get_usage` reply has a field for them that is always `null` (not checked
-  with a signed-in CLI).
+  the `get_usage` reply has a field for them that is always `null`; it was `null` here
+  too on 2027-01-01. The [tool updates review](tool-updates-review.md) checks
+  for a supported way.
 - `claude -p --input-format stream-json --output-format stream-json --verbose`
-  answers a `get_usage` control request without sending a prompt. It returned no
-  limits here because the CLI is not signed in on this Mac; the desktop app's
-  sign-in does not cover it. Limits need `claude auth login` first.
+  answers a `get_usage` control request without sending a prompt. Limits need
+  `claude auth login`; the desktop app's sign-in does not cover it. Signed in on
+  2027-01-01, it returned both limits but no banked resets.
+  `scripts/lib/claude_limits.py` reads it, and `codex-resume --recurring`
+  records new Claude quotas with it.
 - A usage-limit stop in a desktop Code tab transcript is an `assistant` record
   with `isApiErrorMessage: true`, `error: "rate_limit"` and
   `apiError: "usage_limit_reached"`. `quotaLimits.rateLimitType` names the limit
@@ -92,7 +95,7 @@ rather than on code inside `codex-resume.py`.
   agent-awake wakes for both, and the one-time steps to move each Mac over.
 - Constraints: never continue a session its agent is already waiting on;
   record each resume so nothing is sent twice; Codex behaviour stays as it is
-  today, including the [quota and banked reset events](../docs/machine-events.md) Local Relay reads.
+  today, including the [Codex and Claude events](../docs/machine-events.md) Local Relay reads.
 - Migration: no one-time migration code in the repository. When the work is
   done, give the user commands to paste on each Mac that remove the old
   `codex-resume` LaunchAgents, logs and state, and set up `agent-resume`.
