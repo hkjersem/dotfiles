@@ -381,6 +381,21 @@ def chat_names():
         return {}
 
 
+def archived_chats():
+    """The ids of archived chats, which the app server refuses to rename; none when they cannot be read."""
+    path = thread_database()
+    if path is None:
+        return set()
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            return {chat for (chat,) in connection.execute("SELECT id FROM threads WHERE archived = 1")}
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return set()
+
+
 def latest_chat():
     chats = load_chats()
     if not chats:
@@ -1917,16 +1932,20 @@ def unmark(chat, held):
 
 def release_chats(held, waiting, gone):
     """Remove the ~ the check added from chats no longer waiting, as when continued by hand, and the ! marks from
-    the chats in gone, which waited at the last check but are no longer stuck at all."""
+    the chats in gone, which waited at the last check but are no longer stuck at all. An archived chat keeps its
+    marks, and loses the ~ if it is unarchived."""
     candidates = (held - waiting) | gone
     names = chat_names() if candidates else {}
     if not names:
         return
+    archived = archived_chats()
     for chat_id in candidates:
         chat = {"id": chat_id, "name": " ".join(names.get(chat_id, "").split())}
         name = unmarked_title(chat, held) if chat_id in gone else without_own_hold(chat, held)
         if name == chat["name"]:
             held.discard(chat_id)
+        elif chat_id in archived:
+            continue
         elif rename_chat(chat, name, "remove the marks from"):
             held.discard(chat_id)
             print(f"{log_stamp()}Chat {chat_label(chat)} no longer waits; renamed it "

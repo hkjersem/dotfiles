@@ -1903,6 +1903,25 @@ class CodexResumeTests(unittest.TestCase):
         self.assertEqual((resumed, sorted(self.renames), state["held"]), ([], [("b", "b"), ("c", "c")], []))
         self.assertIn("[stamp] Chat '~!b' no longer waits; renamed it 'b'.", output)
 
+    def test_an_archived_chat_keeps_its_tilde_until_it_is_unarchived(self):
+        night = {"morning": "09:00", "stopped": "2026-10-21T21:00:00+02:00"}
+        _, _, state = self.recurring(["a", "b", "c"], now="2026-10-21T23:30:00+02:00", **night)
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "state_5.sqlite"
+            connection = sqlite3.connect(database)
+            self.addCleanup(connection.close)
+            connection.execute("CREATE TABLE threads (id TEXT, name TEXT, archived INTEGER)")
+            connection.executemany("INSERT INTO threads VALUES (?, ?, ?)", [("b", "~!b", 1), ("c", "~!c", 0)])
+            connection.commit()
+            with patch.object(codex_resume, "thread_database", return_value=database):
+                _, _, state = self.recurring([], state=state, now="2026-10-22T00:00:00+02:00", **night)
+                self.assertEqual((self.renames, self.errors, state["held"]), ([("c", "c")], "", ["b"]))
+                connection.execute("UPDATE threads SET archived = 0")
+                connection.commit()
+                _, _, state = self.recurring([], state=state, now="2026-10-22T00:15:00+02:00", **night)
+        # c lost its ~ while b was archived, so only b is left.
+        self.assertEqual((self.renames, state["held"]), ([("b", "!b")], []))
+
     def test_same_tier_chats_wait_for_the_limit_reset_when_capacity_is_full(self):
         state = {"resumed": {}, "sends": ["2026-10-21T10:00:00+02:00"]}
         resumed, _, state = self.recurring(["!a", "!b", "!c"], state=state)

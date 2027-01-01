@@ -83,6 +83,8 @@ otherwise take it also gets a `~`, as in `~!Fix`. A `~` never changes
 scheduling. The check records which chats it added `~` to and removes only
 those, once the chat is no longer held, so a `~` you write stays and is skipped
 when counting `!`; if you remove one the check added, it adds it back.
+An archived chat keeps its `~` until you unarchive it, since Codex refuses to
+rename archived chats.
 
 Records from before tiers were retained can recover only the last removed `!`.
 The check adds that to the remaining marks when first assigning their tier.
