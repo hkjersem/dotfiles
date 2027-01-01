@@ -172,7 +172,9 @@ dotfiles-status --tail codex-resume   # last 20 lines, then follow; Tab lists th
 
 Commands record things that happen on this Mac and that other local apps may
 show in one event log, `~/.local/state/machine-events/events.jsonl`, without
-private details. See [docs/machine-events.md](docs/machine-events.md).
+private details. `status.json` beside it holds the Mac's current status, such as
+quotas and due maintenance, under the same rules. See
+[docs/machine-events.md](docs/machine-events.md).
 
 ## Machine profile
 

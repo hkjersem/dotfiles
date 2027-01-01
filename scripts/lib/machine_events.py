@@ -1,6 +1,7 @@
 """Events on this Mac that other local apps may read, in ~/.local/state/machine-events/events.jsonl.
 
-Local Relay, which is reachable from the internet, reads this file and nothing else from the dotfiles.
+Local Relay, which is reachable from the internet, reads this file and mac_status's status.json beside it, and
+nothing else from the dotfiles.
 So every event type is declared in TYPES with a fixed title and the only data fields it may carry, and
 `record()` refuses anything else: chat titles, paths, account details and error text cannot get in.
 The format is documented in docs/machine-events.md; keep the two together.
@@ -80,7 +81,7 @@ def record(event_type: str, time: datetime, data: dict, unless_within: Optional[
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(descriptor, "r+b") as handle:
-        # Locked on the log itself, so the folder holds nothing but the log.
+        # Locked on the log itself, so the folder gets no lock file.
         fcntl.flock(handle, fcntl.LOCK_EX)
         if unless_within is not None and recorded(handle, event_type, time, unless_within):
             return False

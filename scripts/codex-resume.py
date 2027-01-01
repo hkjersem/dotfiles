@@ -102,7 +102,8 @@ The same check records each new 5-hour and weekly Claude quota, whatever started
 it, when Claude Code is installed and signed in. When an agent's limits cannot
 be read for an hour of checks, as after its sign-in expired, that is recorded
 once until a read works again; limit-reads.json keeps how the last reads went,
-for --status.
+for --status. The check also replaces this Mac's status for Local Relay,
+~/.local/state/machine-events/status.json, when it begins and ends.
 
 --list shows your unarchived chats on this Mac from the Codex app's sidebar
 catalogue, plus new chats it has not caught up with (such as one whose first
@@ -145,6 +146,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import agent_awake  # noqa: E402
 import claude_limits  # noqa: E402
 import codex_app_server  # noqa: E402
+import mac_status  # noqa: E402
 import machine_events  # noqa: E402
 import output  # noqa: E402
 import command_help  # noqa: E402
@@ -903,14 +905,14 @@ def save_limit_reads(reads):
     temporary.replace(limit_reads_path())
 
 
-def note_limits_read(agent, now, error=None):
-    """Keep how a recurring check's read of an agent's limits went. A failure is logged when it begins, and
+def note_limits_read(agent, now, error=None, windows=None):
+    """Keep how a recurring check's read of an agent's limits went, and the windows it read. A failure is logged when it begins, and
     recorded as an event once the checks have failed for an hour; both again only after a read has worked."""
     try:
         reads = load_limit_reads()
         before = reads.get(agent, {})
         if error is None:
-            save_limit_reads({**reads, agent: {"checked": now.isoformat()}})
+            save_limit_reads({**reads, agent: {"checked": now.isoformat(), "windows": windows or {}}})
             return
         read = {"checked": now.isoformat(), "since": before.get("since", now.isoformat()),
                 "failing_minutes": before.get("failing_minutes", 0), "reported": before.get("reported", False),
@@ -935,6 +937,79 @@ def note_limits_read(agent, now, error=None):
     except (OSError, ValueError) as problem:
         print(f"{log_stamp()}Could not record how reading {agent.title()}'s limits went: {problem}",
               file=sys.stderr, flush=True)
+
+
+def status_window(used, resets, unused):
+    """A usage window as limit-reads.json keeps it. An unused one has no reset, as it has not started."""
+    return {"used_percent": round(used), "resets_at": None if unused else resets.isoformat()}
+
+
+def codex_status_windows(limits, now):
+    """The 5-hour and weekly windows in Codex's limits answer, by the name the Mac status uses."""
+    windows = {}
+    for key in ("primary", "secondary"):
+        window = (limits.get("rateLimits") or {}).get(key) or {}
+        name = {FIVE_HOUR_MINUTES: "5h", WEEKLY_MINUTES: "weekly"}.get(window.get("windowDurationMins"))
+        if name is None or window.get("resetsAt") is None:
+            continue
+        resets, used = datetime.fromtimestamp(window["resetsAt"]).astimezone(), window.get("usedPercent", 0)
+        unused = used == 0 and resets >= now + timedelta(
+            minutes=window["windowDurationMins"], seconds=-IDLE_WINDOW_TOLERANCE_SECONDS)
+        windows[name] = status_window(used, resets, unused)
+    return windows
+
+
+def resume_status(now):
+    """The recurring check's setup and state, for the Mac status."""
+    minutes = recurring_minutes()
+    morning, start_weekly_window = recurring_options()
+    section = {"recurring": minutes is not None, "every_minutes": minutes, "morning": morning,
+               "start_weekly_window": start_weekly_window, "last_check_at": None, "waiting_chats": None}
+    try:
+        state = load_recurring_state()
+        if state.get("checked"):
+            section["last_check_at"] = datetime.fromisoformat(state["checked"])
+        resumed = {chat: at for chat, at in state["resumed"].items() if at >= now - RECURRING_SCAN}
+        section["waiting_chats"] = len(stuck_chats(now, resumed))
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        pass
+    return section
+
+
+def limits_status():
+    """How the last read of each agent's limits went and what it said, for the Mac status."""
+    reads, section = load_limit_reads(), {}
+    for agent in ("codex", "claude"):
+        read = reads.get(agent)
+        state = "not_checked" if read is None else "unreadable" if "since" in read else "ok"
+        if agent == "claude" and claude_limits.claude_cli() is None:
+            read, state = None, "not_installed"
+        windows = (read or {}).get("windows") or {}
+        section[agent] = {
+            "state": state, "checked_at": read and datetime.fromisoformat(read["checked"]),
+            "windows": {name: windows.get(name) and {
+                **windows[name], "resets_at": windows[name]["resets_at"]
+                and datetime.fromisoformat(windows[name]["resets_at"])} for name in ("5h", "weekly")}}
+    return section
+
+
+def write_mac_status(now):
+    """Replace this Mac's status for Local Relay. A part that cannot be read is null there, and a failure never
+    affects the resumes."""
+    sections = {}
+    for name, read in (("codex_resume", lambda: resume_status(now)), ("limits", limits_status),
+                       ("agent_awake", mac_status.agent_awake_section),
+                       ("maintenance", mac_status.maintenance_section)):
+        try:
+            sections[name] = read()
+            mac_status.checked(mac_status.FIELDS[name], sections[name])
+        except Exception as error:  # Any one part failing must leave the others, and the check, working.
+            sections[name] = None
+            print(f"{log_stamp()}Could not read {name} for the Mac status: {error}", file=sys.stderr, flush=True)
+    try:
+        mac_status.write(now, sections)
+    except (OSError, ValueError) as error:
+        print(f"{log_stamp()}Could not write the Mac status: {error}", file=sys.stderr, flush=True)
 
 
 def limit_read_summary(agent):
@@ -980,7 +1055,7 @@ def record_banked_resets(now):
     except RuntimeError as error:
         note_limits_read("codex", now, error)
         return
-    note_limits_read("codex", now)
+    note_limits_read("codex", now, windows=codex_status_windows(limits, now))
     try:
         try:
             state = json.loads(banked_resets_path().read_text())
@@ -1038,7 +1113,10 @@ def record_claude_quotas(now):
     except RuntimeError as error:
         note_limits_read("claude", now, error)
         return
-    note_limits_read("claude", now)
+    note_limits_read("claude", now, windows={
+        label: status_window(windows[name]["used"], windows[name]["resets"],
+                             name == "five_hour" and windows[name]["used"] <= 0)
+        for name, label in (("five_hour", "5h"), ("seven_day", "weekly")) if name in windows})
     try:
         for name, window in windows.items():
             event_type, label = CLAUDE_QUOTA_EVENTS[name]
@@ -1797,7 +1875,12 @@ def recurring_check(now=None, morning=None, start_weekly_window=False):
             return
         record_banked_resets(now or local_now())
         record_claude_quotas(now or local_now())
-        check_stuck_chats(now or datetime.now().astimezone(), morning, start_weekly_window)
+        # Also before the check, which can wait for a reset and then follow replies.
+        write_mac_status(now or local_now())
+        try:
+            check_stuck_chats(now or datetime.now().astimezone(), morning, start_weekly_window)
+        finally:
+            write_mac_status(now or local_now())
 
 
 def rename_chat(chat, name, failure):
@@ -2465,8 +2548,11 @@ def main(arguments):
         options.morning = ":".join(match.groups())
     if options.recurring is not None:
         if options.recurring == "off":
-            print("Recurring check stopped." if remove_agent(RECURRING_LABEL, RECURRING_PLIST_PATH)
-                  else "No recurring check is set up.")
+            stopped = remove_agent(RECURRING_LABEL, RECURRING_PLIST_PATH)
+            print("Recurring check stopped." if stopped else "No recurring check is set up.")
+            if stopped:
+                # Nothing updates the status from now on, so it has to say so itself.
+                write_mac_status(local_now())
             return 0
         if not options.recurring.isdigit() or int(options.recurring) < MIN_RESET_CHECK_MINUTES:
             parser.error(f"--recurring takes 'off' or a number of minutes, at least {MIN_RESET_CHECK_MINUTES}")

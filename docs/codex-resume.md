@@ -274,6 +274,10 @@ event without the reason is recorded, and not again until a read has worked. A
 shorter network drop or a sleeping Mac records nothing. `--status` shows how the
 last read of each went, or that Claude Code is not installed.
 
+Each check also replaces the [Mac status](machine-events.md#mac-status), which
+Local Relay can show: this setup, the number of waiting chats, both agents'
+limits, whether agent-awake keeps the Mac awake, and the maintenance that is due.
+
 ## Requirements and logs
 
 A scheduled resume prevents idle sleep while it waits, through `caffeinate -i`;

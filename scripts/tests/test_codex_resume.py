@@ -75,6 +75,7 @@ REAL_APP_SERVER_REQUEST = codex_resume.app_server_request
 REAL_RECORD_QUOTA_STARTS = codex_resume.record_quota_starts
 REAL_RECORD_BANKED_RESETS = codex_resume.record_banked_resets
 REAL_RECORD_CLAUDE_QUOTAS = codex_resume.record_claude_quotas
+REAL_WRITE_MAC_STATUS = codex_resume.write_mac_status
 REAL_OPEN_APP = codex_resume.open_app
 REAL_OPEN_CHAT = codex_resume.open_chat
 
@@ -116,6 +117,10 @@ class CodexResumeTests(unittest.TestCase):
         claude = patch.object(codex_resume, "record_claude_quotas")
         self.record_claude_quotas = claude.start()
         self.addCleanup(claude.stop)
+        # Every recurring check also replaces this Mac's status, which reads the real power settings and run log.
+        status = patch.object(codex_resume, "write_mac_status")
+        self.write_mac_status = status.start()
+        self.addCleanup(status.stop)
         # Following a taken message would read the usage limits; tests of the quota events use the real one.
         starts = patch.object(codex_resume, "record_quota_starts")
         self.record_quota_starts = starts.start()
@@ -3160,6 +3165,84 @@ class CodexResumeTests(unittest.TestCase):
             self.assertEqual(codex_resume.limit_read_summary("codex"), "limits not checked yet")
             self.assertEqual(codex_resume.limit_read_summary("claude"),
                              "quotas not logged, as Claude Code is not installed")
+
+    def mac_status(self, codex=None, claude=None, minutes=15, sections=None):
+        """The status written after a check at NOON read these limits; an error stands for a failed read."""
+        now = datetime.fromisoformat("2027-01-02T12:00:00+01:00")
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.dict(os.environ, {"DOTFILES_STATE_HOME": folder}),
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume, "recurring_minutes", return_value=minutes),
+              patch.object(codex_resume, "recurring_options", return_value=("09:00", True)),
+              patch.object(codex_resume, "stuck_chats", return_value=[{"id": "a", "name": "Secret chat"}] * 2),
+              patch.object(codex_resume, "app_server_request", side_effect=[codex]),
+              patch.object(codex_resume.claude_limits, "claude_cli", return_value=claude and "claude"),
+              patch.object(codex_resume.claude_limits, "read_windows", side_effect=[claude]),
+              patch.object(codex_resume.mac_status, "agent_awake_section",
+                           side_effect=sections or [{"installed": True, "keeping_awake": True}]),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors):
+            (Path(folder) / "recurring.json").write_text(json.dumps(
+                {"resumed": {}, "checked": "2027-01-02T11:45:00+01:00"}))
+            REAL_RECORD_BANKED_RESETS(now)
+            REAL_RECORD_CLAUDE_QUOTAS(now)
+            REAL_WRITE_MAC_STATUS(now)
+            written = (Path(folder) / "machine-events/status.json").read_text()
+        self.assertNotIn("ecret", written)
+        self.errors = errors.getvalue()
+        return json.loads(written)
+
+    def test_the_mac_status_shows_the_check_and_both_agents_limits(self):
+        reset = datetime.fromisoformat("2027-01-02T14:00:00+01:00")
+        codex = {"rateLimits": {
+            # Unused: the reset is a full window ahead and moves with the clock.
+            "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": seconds("2027-01-02T17:00:00+01:00")},
+            "secondary": {"usedPercent": 78, "windowDurationMins": 10080,
+                          "resetsAt": seconds("2027-01-08T02:13:00+01:00")}},
+                 "rateLimitResetCredits": {"availableCount": 0, "credits": []}}
+        status = self.mac_status(codex, {"five_hour": {"start": reset - timedelta(hours=5), "resets": reset,
+                                                       "used": 48.4}})
+        self.assertEqual(status["codex_resume"], {
+            "recurring": True, "every_minutes": 15, "morning": "09:00", "start_weekly_window": True,
+            "last_check_at": "2027-01-02T10:45:00Z", "waiting_chats": 2})
+        self.assertEqual(status["limits"], {
+            "codex": {"state": "ok", "checked_at": "2027-01-02T11:00:00Z", "windows": {
+                "5h": {"used_percent": 0, "resets_at": None},
+                "weekly": {"used_percent": 78, "resets_at": "2027-01-08T01:13:00Z"}}},
+            "claude": {"state": "ok", "checked_at": "2027-01-02T11:00:00Z", "windows": {
+                "5h": {"used_percent": 48, "resets_at": "2027-01-02T13:00:00Z"}, "weekly": None}}})
+        self.assertEqual(status["agent_awake"], {"installed": True, "keeping_awake": True})
+
+    def test_the_mac_status_says_what_could_not_be_read_without_the_reason(self):
+        status = self.mac_status(RuntimeError("Secret sign-in text"), None, sections=OSError("Secret path"))
+        self.assertEqual([(agent, limits["state"]) for agent, limits in status["limits"].items()],
+                         [("codex", "unreadable"), ("claude", "not_installed")])
+        self.assertIsNone(status["agent_awake"])
+        self.assertIsNotNone(status["maintenance"])
+        self.assertIn("[", self.errors)
+        self.assertIn("Could not read agent_awake for the Mac status: Secret path\n", self.errors)
+
+    def test_turning_the_recurring_check_off_updates_the_mac_status(self):
+        with (patch.object(codex_resume, "remove_agent", side_effect=[True, False]),
+              redirect_stdout(io.StringIO())):
+            codex_resume.main(["--recurring", "off"])
+            self.write_mac_status.assert_called_once()
+            codex_resume.main(["--recurring", "off"])
+            self.write_mac_status.assert_called_once()
+
+    def test_the_mac_status_is_replaced_before_and_after_a_check_even_when_it_fails(self):
+        order = []
+        self.write_mac_status.side_effect = lambda now: order.append("status")
+
+        def check(*arguments):
+            order.append("check")
+            raise RuntimeError("app server is down")
+
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume, "check_stuck_chats", side_effect=check)):
+            with self.assertRaises(RuntimeError):
+                codex_resume.recurring_check()
+        self.assertEqual(order, ["status", "check", "status"])
 
     def test_claude_quotas_are_skipped_without_claude_code(self):
         with (patch.object(codex_resume.claude_limits, "claude_cli", return_value=None),
