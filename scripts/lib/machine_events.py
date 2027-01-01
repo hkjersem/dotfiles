@@ -23,6 +23,8 @@ TYPES = {
     "codex.quota.weekly.started": ("codex-resume", "New weekly Codex quota started", {"resets_at": datetime}),
     "claude.quota.5h.started": ("codex-resume", "New 5-hour Claude quota started", {"resets_at": datetime}),
     "claude.quota.weekly.started": ("codex-resume", "New weekly Claude quota started", {"resets_at": datetime}),
+    "claude.limits.unavailable": ("codex-resume", "Claude limits can't be read", {"failing_since": datetime}),
+    "codex.limits.unavailable": ("codex-resume", "Codex limits can't be read", {"failing_since": datetime}),
     "codex.reset.banked": ("codex-resume", "New banked Codex reset", {"expires_at": Optional[datetime]}),
     "codex.reset.expiring": ("codex-resume", "Banked Codex reset expires soon", {"expires_at": datetime}),
 }

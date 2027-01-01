@@ -99,7 +99,10 @@ saves to use later: one event when a new one is found and one from 24 hours
 before it expires. Which were recorded is kept in banked-resets.json next to
 recurring.json. A failed read is logged once until a read works again.
 The same check records each new 5-hour and weekly Claude quota, whatever started
-it, when Claude Code is installed and signed in.
+it, when Claude Code is installed and signed in. When an agent's limits cannot
+be read for an hour of checks, as after its sign-in expired, that is recorded
+once until a read works again; limit-reads.json keeps how the last reads went,
+for --status.
 
 --list shows your unarchived chats on this Mac from the Codex app's sidebar
 catalogue, plus new chats it has not caught up with (such as one whose first
@@ -218,6 +221,8 @@ QUOTA_READ_SECONDS = 15
 QUOTA_RESET_DRIFT = timedelta(seconds=5)
 # Two runs can see the same window start; two real starts are further apart than this.
 QUOTA_SAME_START = timedelta(minutes=5)
+# Checks that fail for this long in a row are recorded, so a short network drop is not.
+LIMITS_FAILING_MINUTES = 60
 # The event recorded for a new Claude window, and its name in the log.
 CLAUDE_QUOTA_EVENTS = {"five_hour": ("claude.quota.5h.started", "5-hour"),
                        "seven_day": ("claude.quota.weekly.started", "weekly")}
@@ -873,10 +878,81 @@ def banked_resets_path():
     return RECURRING_STATE_PATH.with_name("banked-resets.json")
 
 
-def banked_resets():
-    """The banked resets Codex lists, by id, each with when it was granted, when it expires (None if never) and
+def limit_reads_path():
+    return RECURRING_STATE_PATH.with_name("limit-reads.json")
+
+
+def load_limit_reads():
+    """How the recurring check's last read of each agent's limits went; an unreadable file counts as none."""
+    try:
+        reads = json.loads(limit_reads_path().read_text())
+        for read in reads.values():
+            times = [datetime.fromisoformat(read[key]) for key in ("checked", "since") if key in read]
+            if "checked" not in read or any(at.tzinfo is None for at in times):
+                raise ValueError("a time is missing")
+            if "since" in read:
+                read["failing_minutes"] + 0, read["reported"], read["error"]
+        return reads
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def save_limit_reads(reads):
+    temporary = limit_reads_path().with_suffix(".tmp")
+    temporary.write_text(json.dumps(reads, indent=1))
+    temporary.replace(limit_reads_path())
+
+
+def note_limits_read(agent, now, error=None):
+    """Keep how a recurring check's read of an agent's limits went. A failure is logged when it begins, and
+    recorded as an event once the checks have failed for an hour; both again only after a read has worked."""
+    try:
+        reads = load_limit_reads()
+        before = reads.get(agent, {})
+        if error is None:
+            save_limit_reads({**reads, agent: {"checked": now.isoformat()}})
+            return
+        read = {"checked": now.isoformat(), "since": before.get("since", now.isoformat()),
+                "failing_minutes": before.get("failing_minutes", 0), "reported": before.get("reported", False),
+                "error": str(error)}
+        if "since" in before:
+            # A longer gap means the Mac slept or was off, when nothing was tried.
+            gap = (now - datetime.fromisoformat(before["checked"])).total_seconds() / 60
+            read["failing_minutes"] += max(0, min(gap, 1.5 * (recurring_minutes() or 0)))
+        else:
+            print(f"{log_stamp()}Could not read {agent.title()}'s limits: {error}", file=sys.stderr, flush=True)
+        # A minute less, as the checks do not start exactly on time.
+        due = not read["reported"] and read["failing_minutes"] >= LIMITS_FAILING_MINUTES - 1
+        # Saved first, so a record that cannot be saved never repeats the event at every check.
+        save_limit_reads({**reads, agent: {**read, "reported": read["reported"] or due}})
+        if due:
+            try:
+                machine_events.record(f"{agent}.limits.unavailable", now,
+                                      {"failing_since": datetime.fromisoformat(read["since"])}, None)
+            except (OSError, ValueError):
+                save_limit_reads({**reads, agent: read})
+                raise
+    except (OSError, ValueError) as problem:
+        print(f"{log_stamp()}Could not record how reading {agent.title()}'s limits went: {problem}",
+              file=sys.stderr, flush=True)
+
+
+def limit_read_summary(agent):
+    """How the last read of an agent's limits went, for --status."""
+    if agent == "claude" and claude_limits.claude_cli() is None:
+        return "quotas not logged, as Claude Code is not installed"
+    read = load_limit_reads().get(agent)
+    if read is None:
+        return "limits not checked yet"
+    if "since" in read:
+        return f"limits not readable since {format_time(datetime.fromisoformat(read['since']))}: {read['error']}"
+    return "limits read at the last check"
+
+
+def banked_resets(limits):
+    """The banked resets in Codex's limits answer, by id, each with when it was granted, when it expires (None if never) and
     whether it is unused."""
-    summary = app_server_request("account/rateLimits/read").get("rateLimitResetCredits")
+    summary = limits.get("rateLimitResetCredits")
     if summary is None:
         raise RuntimeError("Codex did not report them")
     if summary["availableCount"] and not summary.get("credits"):
@@ -900,13 +976,19 @@ def record_banked_resets(now):
     """Record an event for each new banked reset and each unused one that expires soon, once per reset. A failure
     is logged once until a read works again, and never affects the resumes."""
     try:
+        limits = app_server_request("account/rateLimits/read")
+    except RuntimeError as error:
+        note_limits_read("codex", now, error)
+        return
+    note_limits_read("codex", now)
+    try:
         try:
             state = json.loads(banked_resets_path().read_text())
         except FileNotFoundError:
             state = {"recorded": {}, "failed": False}
         recorded = state["recorded"]
         try:
-            resets = banked_resets()
+            resets = banked_resets(limits)
         except (RuntimeError, KeyError, TypeError, AttributeError, ValueError, OverflowError) as error:
             if not state["failed"]:
                 save_banked_resets({**state, "failed": True})
@@ -951,16 +1033,13 @@ def record_claude_quotas(now):
     cli = claude_limits.claude_cli()
     if cli is None:
         return
-    failed = RECURRING_STATE_PATH.with_name("claude-limits-failed")
     try:
-        try:
-            windows = claude_limits.read_windows(cli)
-        except RuntimeError as error:
-            if not failed.exists():
-                failed.touch()
-                print(f"{log_stamp()}Could not read Claude's limits: {error}", file=sys.stderr, flush=True)
-            return
-        failed.unlink(missing_ok=True)
+        windows = claude_limits.read_windows(cli)
+    except RuntimeError as error:
+        note_limits_read("claude", now, error)
+        return
+    note_limits_read("claude", now)
+    try:
         for name, window in windows.items():
             event_type, label = CLAUDE_QUOTA_EVENTS[name]
             start, resets = window["start"], window["resets"]
@@ -2191,6 +2270,8 @@ def status():
         print_field("Start week", "ask the latest local chat for suggestions when idle" if start_weekly_window else "off")
         if morning:
             print_field("Mornings", f"{morning}. {night_summary(morning)}")
+        for agent in ("codex", "claude"):
+            print_field(agent.title(), limit_read_summary(agent))
         try:
             state = load_recurring_state()
         except RuntimeError as error:

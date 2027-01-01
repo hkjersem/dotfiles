@@ -2049,6 +2049,7 @@ class CodexResumeTests(unittest.TestCase):
                 patch.object(codex_resume, "RECURRING_STATE_PATH", state_path),
                 patch.object(codex_resume, "LOG_PATH", Path(temporary) / "codex-resume.log"),
                 patch.object(codex_resume, "launchctl") as launchctl,
+                patch.object(codex_resume.claude_limits, "claude_cli", return_value="claude"),
                 redirect_stdout(io.StringIO()) as output,
             ):
                 self.assertEqual(codex_resume.main(["--recurring", "15"]), 0)
@@ -2088,6 +2089,8 @@ class CodexResumeTests(unittest.TestCase):
                 "  Sends       continue to up to 3 stopped chats per Codex usage window, newest first, once the usage "
                 "limits allow; one tier per window, with each leading ! placing a chat in a later tier",
                 "  Start week  off",
+                "  Codex       limits not checked yet",
+                "  Claude      limits not checked yet",
             ]
             not_scheduled = ["", "─ Scheduled resume ─────────────────────────────────────────", "  None."]
             self.assertEqual(recurring_status.getvalue().splitlines(), [
@@ -3006,12 +3009,10 @@ class CodexResumeTests(unittest.TestCase):
 
     def test_unreadable_banked_resets_are_logged_once_until_a_read_works(self):
         at = "2027-01-04T19:15:00+01:00"
-        down = RuntimeError("app server is down")
         self.assertEqual(self.banked_events(
-            (at, down), (at, down), (at, []), (at, {"availableCount": 1, "credits": None}), (at, None),
-            (at, [self.credit()])), [[], [], [], [], [], [self.BANKED]])
-        self.assertEqual(self.errors, "[t] Could not read the banked resets: app server is down\n"
-                                      "[t] Could not read the banked resets: "
+            (at, []), (at, {"availableCount": 1, "credits": None}), (at, None),
+            (at, [self.credit()])), [[], [], [], [self.BANKED]])
+        self.assertEqual(self.errors, "[t] Could not read the banked resets: "
                                       "Codex reported how many there are but no details\n")
 
     def test_a_banked_reset_that_could_not_be_logged_is_recorded_at_the_next_check(self):
@@ -3093,6 +3094,72 @@ class CodexResumeTests(unittest.TestCase):
                                       "it may need claude auth login\n"
                                       "[t] Could not read Claude's limits: Claude Code did not answer the limits "
                                       "request\n")
+
+    def failing_reads(self, agent, *checks, minutes=15, breaks=None):
+        """Run one check per (time, error or None) for an agent's limits; return each check's new events."""
+        found = []
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.dict(os.environ, {"DOTFILES_STATE_HOME": folder}),
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume, "recurring_minutes", return_value=minutes),
+              patch.object(codex_resume, "log_stamp", return_value="[t] "),
+              patch.object(codex_resume.claude_limits, "claude_cli", return_value="claude"),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors):
+            log = Path(folder) / "machine-events/events.jsonl"
+            for number, (at, error) in enumerate(checks):
+                before = log.read_text() if log.exists() else ""
+                failure = RuntimeError(error) if error else None
+                answers = {"codex": {"rateLimitResetCredits": {"availableCount": 0, "credits": []}}, "claude": {}}
+                target, name, run = {
+                    "codex": (codex_resume, "app_server_request", REAL_RECORD_BANKED_RESETS),
+                    "claude": (codex_resume.claude_limits, "read_windows", REAL_RECORD_CLAUDE_QUOTAS)}[agent]
+                broken = (patch.object(codex_resume.machine_events, "record", side_effect=OSError("disk is full"))
+                          if number == breaks else nullcontext())
+                with patch.object(target, name, side_effect=failure, return_value=answers[agent]), broken:
+                    run(datetime.fromisoformat(at))
+                self.logged = log.read_text() if log.exists() else ""
+                found.append([(event["type"], event["time"], event["data"])
+                              for event in map(json.loads, self.logged[len(before):].splitlines())])
+            self.summary = codex_resume.limit_read_summary(agent)
+        self.errors = errors.getvalue()
+        return found
+
+    def test_limits_that_cannot_be_read_for_an_hour_are_recorded_once_until_a_read_works(self):
+        for agent in ("codex", "claude"):
+            with self.subTest(agent):
+                hour = [(f"2027-01-02T1{at}:00+01:00", "Secret sign-in text")
+                        for at in ("0:00", "0:15", "0:30", "0:45", "1:00", "1:15")]
+                again = [(f"2027-01-02T1{at}:00+01:00", "Secret sign-in text")
+                         for at in ("1:45", "2:00", "2:15", "2:30", "2:45")]
+                events = self.failing_reads(agent, *hour, ("2027-01-02T11:30:00+01:00", None), *again)
+                kind = f"{agent}.limits.unavailable"
+                self.assertEqual(events, [
+                    [], [], [], [], [(kind, "2027-01-02T10:00:00Z", {"failing_since": "2027-01-02T09:00:00Z"})], [],
+                    [], [], [], [], [], [(kind, "2027-01-02T11:45:00Z", {"failing_since": "2027-01-02T10:45:00Z"})]])
+                self.assertNotIn("ecret", self.logged)
+                self.assertEqual(self.errors,
+                                 f"[t] Could not read {agent.title()}'s limits: Secret sign-in text\n" * 2)
+                self.assertEqual(self.summary,
+                                 "limits not readable since 02.01.2027 kl. 11.45: Secret sign-in text")
+
+    def test_failed_reads_around_a_sleep_do_not_count_the_sleep(self):
+        self.assertEqual(self.failing_reads("claude", ("2027-01-02T01:00:00+01:00", "offline"),
+                                            ("2027-01-02T09:00:00+01:00", "offline"),
+                                            ("2027-01-02T09:15:00+01:00", None)), [[], [], []])
+        self.assertEqual(self.summary, "limits read at the last check")
+
+    def test_a_limits_warning_that_could_not_be_recorded_is_recorded_at_the_next_check(self):
+        checks = [(f"2027-01-02T1{at}:00+01:00", "offline") for at in ("0:00", "1:00", "2:00")]
+        self.assertEqual([len(events) for events in self.failing_reads("claude", *checks, minutes=60, breaks=1)],
+                         [0, 0, 1])
+
+    def test_status_says_when_limits_were_not_checked_or_claude_code_is_missing(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(codex_resume, "RECURRING_STATE_PATH", Path(folder) / "recurring.json"),
+              patch.object(codex_resume.claude_limits, "claude_cli", return_value=None)):
+            self.assertEqual(codex_resume.limit_read_summary("codex"), "limits not checked yet")
+            self.assertEqual(codex_resume.limit_read_summary("claude"),
+                             "quotas not logged, as Claude Code is not installed")
 
     def test_claude_quotas_are_skipped_without_claude_code(self):
         with (patch.object(codex_resume.claude_limits, "claude_cli", return_value=None),

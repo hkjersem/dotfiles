@@ -67,6 +67,8 @@ don't know by `title`, so they need no change first.
 | `codex.quota.weekly.started` | `codex-resume` | A message started a new weekly Codex quota | `resets_at`: when it resets, in UTC |
 | `claude.quota.5h.started` | `codex-resume` | A new 5-hour Claude quota started, from any use on the account | `resets_at`: when it resets, in UTC |
 | `claude.quota.weekly.started` | `codex-resume` | The weekly Claude quota reset, which happens at a fixed time | `resets_at`: when it resets next, in UTC |
+| `claude.limits.unavailable` | `codex-resume` | Claude's limits could not be read for about an hour, as when the sign-in expired | `failing_since`: the first failed check, in UTC |
+| `codex.limits.unavailable` | `codex-resume` | The same for Codex, which also stops its resumes | `failing_since`: the first failed check, in UTC |
 | `codex.reset.banked` | `codex-resume` | Codex granted a banked reset; `time` is when | `expires_at`: when it expires, in UTC, or `null` if it doesn't |
 | `codex.reset.expiring` | `codex-resume` | An unused banked reset has 24 hours left; `time` is when that began, or the grant if later | `expires_at`: when it expires, in UTC |
 

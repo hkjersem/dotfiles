@@ -10,7 +10,8 @@ hold and the other holds are in daily use. Keep them when simplifying.
 `codex-resume --time 15.03` sends `continue` to a Codex chat on this Mac three
 seconds after the next occurrence of that local time. Accepts `15:03`, `15.03`,
 or `1503`. `--now` sends right away; use `--cancel` or `--help` for the rest.
-`--status` shows three sections: the recurring check, the chats stopped by a
+`--status` shows three sections: the recurring check, including whether the
+Codex and Claude limits can be read, the chats stopped by a
 usage limit, and the scheduled resume. Headings are bold in a terminal unless
 `NO_COLOR` is set.
 
@@ -255,8 +256,8 @@ one has 24 hours left. Each is recorded once, at the first check that sees it,
 so up to one interval late, or later if the Mac slept. A reset granted and used
 between two checks is missed, and nothing is recorded while recurring resumes
 are off. Unlike quota starts, a reset you already had at the first check is
-recorded too. If the resets cannot be read, the log says so once until it works
-again.
+recorded too. If Codex leaves the resets out of its limits, the log says so once
+until they are back.
 
 The same check records each new 5-hour and weekly Claude quota, if Claude Code
 is installed and signed in with `claude auth login`; the desktop app's sign-in
@@ -266,6 +267,12 @@ what started a quota. Claude rounds the times, so a start can be a few minutes
 off. The weekly quota resets at a fixed time each week whether you use Claude or
 not. The quotas running at the first check are recorded too. Claude's own banked
 resets are not recorded, since scripts have no supported way to list them.
+
+When Codex's or Claude's limits cannot be read, for example because a sign-in
+expired, the log says why. Once the checks have failed for about an hour, an
+event without the reason is recorded, and not again until a read has worked. A
+shorter network drop or a sleeping Mac records nothing. `--status` shows how the
+last read of each went, or that Claude Code is not installed.
 
 ## Requirements and logs
 
